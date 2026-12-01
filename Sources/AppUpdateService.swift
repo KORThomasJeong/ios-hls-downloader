@@ -19,7 +19,7 @@ final class AppUpdateService: ObservableObject {
 
     /// 内置的 AList 分享地址；分享一旦重建 ID 就变，所以在「检查更新」页留了覆盖入口，
     /// 不必为了换个地址重新打包。
-    /// 개인 빌드: 원작자 서버 기본 주소를 비웠다(원본은 alist.xiaokaig.top 공유 주소).
+    /// 개인 빌드: 원작자 서버 기본 주소를 비웠다(원본은 원작자 서버의 공유 주소).
     private static let defaultManifestURL = ""
 
     /// 개인 빌드: 스위치가 꺼져 있거나 주소가 비어 있으면 nil — 강제 언래핑을 없앴다.

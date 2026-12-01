@@ -3,6 +3,9 @@ name: iOS Unsigned Build
 on:
   push:
     branches: [personal]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
   workflow_dispatch:
 
 permissions:
@@ -14,7 +17,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    # macOS arm64 러너가 용량 부족으로 배정되지 않는 일이 있어 Intel 러너를 쓴다.
+    runs-on: macos-15-intel
     timeout-minutes: 40
     env:
       APP_VERSION: "1.0.0"
