@@ -6,8 +6,8 @@ enum HLSParserError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidURL: return "播放列表包含无效的媒体地址"
-        case .emptyPlaylist: return "播放列表为空或没有可下载的分片"
+        case .invalidURL: return String(localized: "播放列表包含无效的媒体地址")
+        case .emptyPlaylist: return String(localized: "播放列表为空或没有可下载的分片")
         }
     }
 }

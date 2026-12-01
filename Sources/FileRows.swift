@@ -97,7 +97,7 @@ struct DownloadedFileRow: View {
             }
             .buttonStyle(.plain)
             .disabled(isUploading)
-            .accessibilityLabel(isUploaded ? "重新上传到 AList" : "上传到 AList")
+            .accessibilityLabel(isUploaded ? String(localized: "重新上传到 AList") : String(localized: "上传到 AList"))
         }
         .padding(.vertical, 9)
         .padding(.horizontal, 12)
@@ -185,7 +185,7 @@ struct FileCategoryChips: View {
                         withAnimation(.easeInOut(duration: 0.18)) { selection = category }
                     } label: {
                         HStack(spacing: 5) {
-                            Text(category.rawValue)
+                            Text(category.localizedTitle)
                             if count > 0 {
                                 Text("\(count)")
                                     .font(.caption2.weight(.semibold))
@@ -219,6 +219,8 @@ enum FileSortOrder: String, CaseIterable, Identifiable {
     case size = "大小"
 
     var id: String { rawValue }
+    /// rawValue(식별자)는 그대로 두고 화면 표시용으로만 번역한다.
+    var localizedTitle: String { String(localized: String.LocalizationValue(rawValue)) }
 }
 
 // MARK: - 分组

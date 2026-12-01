@@ -126,7 +126,7 @@ final class BrowserController: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var estimatedProgress = 0.0
     @Published private(set) var showsNavigationProgress = false
-    @Published private(set) var diagnostic = "等待输入网址"
+    @Published private(set) var diagnostic = String(localized: "等待输入网址")
     @Published private(set) var isShowingStartPage = true
     /// 新标签页的首次导航：第一帧就显示加载态，不先露起始页再突然换页。
     @Published private(set) var isColdStarting = false
@@ -397,7 +397,7 @@ final class BrowserController: ObservableObject {
         navigationRequestRecord = NavigationRequestRecord(request: request, token: navigationToken)
         estimatedProgress = 0.03
         showsNavigationProgress = true
-        diagnostic = "阶段：正在加载\n地址：\(url.absoluteString)"
+        diagnostic = String(localized: "阶段：正在加载\n地址：\(url.absoluteString)")
         AppDiagnostics.shared.log("NAV", "用户发起导航 url=\(AppDiagnostics.safeURL(url))")
         // 导航真正发起：上一条可信链立即让位，不等它的 didStart。
         retireCurrentNavigation(reason: "新的程序化导航")
@@ -500,13 +500,13 @@ final class BrowserController: ObservableObject {
             // 没有可恢复的地址：按失败收尾，状态一次清干净。
             resetAfterContentProcessLoss()
             if isShowingStartPage {
-                diagnostic = "阶段：起始页（内容进程已回收）"
+                diagnostic = String(localized: "阶段：起始页（内容进程已回收）")
                 AppDiagnostics.shared.log("WEBKIT", "内容进程终止时停在起始页，复位加载状态，不弹错误卡片")
             } else {
-                diagnostic = "阶段：网页内容进程终止\n无法确定当前页面，未能自动恢复"
+                diagnostic = String(localized: "阶段：网页内容进程终止\n无法确定当前页面，未能自动恢复")
                 failure = BrowserNavigationFailure(
-                    stage: "网页内容进程终止，且没有可恢复的地址",
-                    elapsed: "未知",
+                    stage: String(localized: "网页内容进程终止，且没有可恢复的地址"),
+                    elapsed: String(localized: "未知"),
                     code: -1,
                     domain: "WebKit",
                     url: tabAddress.isEmpty ? nil : tabAddress
@@ -518,7 +518,7 @@ final class BrowserController: ObservableObject {
         let key = Self.navigationKey(target)
         if processRecoveryKey == key {
             AppDiagnostics.shared.log("WEBKIT", "内容进程再次终止，放弃自动重载 url=\(AppDiagnostics.safeURL(target))")
-            failure = BrowserNavigationFailure(stage: "网页内容进程终止", elapsed: "未知", code: -1, domain: "WebKit", url: target.absoluteString)
+            failure = BrowserNavigationFailure(stage: String(localized: "网页内容进程终止"), elapsed: String(localized: "未知"), code: -1, domain: "WebKit", url: target.absoluteString)
             resetAfterContentProcessLoss()
             return
         }
@@ -576,7 +576,7 @@ final class BrowserController: ObservableObject {
         hasPresentedContent = false
         estimatedProgress = 0.03
         showsNavigationProgress = true
-        diagnostic = "阶段：正在打开新标签页\n地址：\(url.absoluteString)"
+        diagnostic = String(localized: "阶段：正在打开新标签页\n地址：\(url.absoluteString)")
         AppDiagnostics.shared.log("NAV", "新标签页冷启动 url=\(AppDiagnostics.safeURL(url))")
         // 复用的 WebView 已经存在时不必排队，直接起导航，避免占位层卡住。
         if webView != nil {
@@ -762,7 +762,7 @@ final class BrowserController: ObservableObject {
     /// - Parameter error: 触发这次重试的原始错误（看门狗超时传 nil）。有就照原样上报，
     ///   不能把 CannotConnectToHost 之类统一写成超时，否则用户和日志都看不出真实故障。
     private func finishUnretryableFailure(url: URL, error: NSError?) {
-        let elapsed = navigationStartedAt.map { String(format: "%.1f 秒", Date().timeIntervalSince($0)) } ?? "未知"
+        let elapsed = navigationStartedAt.map { String(localized: "\(String(format: "%.1f", Date().timeIntervalSince($0))) 秒") } ?? String(localized: "未知")
         isColdStarting = false
         cancelStallWatchdog()
         requestedKey = nil
@@ -770,11 +770,11 @@ final class BrowserController: ObservableObject {
         navigationStartedAt = nil
         isLoading = false
         finishProgress()
-        let stage = "连接失败（该请求不能自动重发）"
-        diagnostic = "阶段：\(stage)\n地址：\(url.absoluteString)"
-            + (error.map { "\n原因：\($0.localizedDescription)" } ?? "")
+        let stage = String(localized: "连接失败（该请求不能自动重发）")
+        diagnostic = String(localized: "阶段：\(stage)\n地址：\(url.absoluteString)")
+            + (error.map { String(localized: "\n原因：\($0.localizedDescription)") } ?? "")
         failure = BrowserNavigationFailure(
-            stage: error.map { "\(stage)：\($0.localizedDescription)" } ?? stage,
+            stage: error.map { String(localized: "\(stage)：\($0.localizedDescription)") } ?? stage,
             elapsed: elapsed,
             // 保留原始错误域与错误码：连接被拒就得显示连接被拒，不能统一写成超时。
             code: error?.code ?? NSURLErrorTimedOut,
@@ -807,7 +807,7 @@ final class BrowserController: ObservableObject {
         if cancelPendingAutoRetry() {
             isLoading = false
             finishProgress()
-            diagnostic = "阶段：已暂停（切走标签时取消了排队中的自动重试）"
+            diagnostic = String(localized: "阶段：已暂停（切走标签时取消了排队中的自动重试）")
             AppDiagnostics.shared.log("NAV", "切走标签：取消排队中的自动重试 url=\(AppDiagnostics.safeURL(lastRequestedURL))")
         }
     }
@@ -845,10 +845,10 @@ final class BrowserController: ObservableObject {
             if self.automaticRetryUsedToken == token {
                 // 这条导航链的自动重试额度已经用掉（不管是看门狗还是网络错误用的）：不再重发。
                 AppDiagnostics.shared.log("NAV", "看门狗：本条导航已用过自动重试，停止等待 url=\(AppDiagnostics.safeURL(url))")
-                self.diagnostic = "阶段：连接超时（已自动重试一次）\n地址：\(url.absoluteString)"
+                self.diagnostic = String(localized: "阶段：连接超时（已自动重试一次）\n地址：\(url.absoluteString)")
                 self.failure = BrowserNavigationFailure(
-                    stage: "连接超时（已自动重试一次）",
-                    elapsed: "8.0 秒",
+                    stage: String(localized: "连接超时（已自动重试一次）"),
+                    elapsed: String(localized: "8.0 秒"),
                     code: NSURLErrorTimedOut,
                     domain: NSURLErrorDomain,
                     url: url.absoluteString
@@ -925,7 +925,7 @@ final class BrowserController: ObservableObject {
         guard let webView else {
             pendingStartPage = true
             webViewID = UUID()
-            diagnostic = "阶段：正在恢复浏览器"
+            diagnostic = String(localized: "阶段：正在恢复浏览器")
             AppDiagnostics.shared.log("NAV", "主页点击时 WebView 不在，触发重建并排队显示起始页")
             return
         }
@@ -958,7 +958,7 @@ final class BrowserController: ObservableObject {
         navigationStartedAt = Date()
         estimatedProgress = 0
         showsNavigationProgress = false
-        diagnostic = "阶段：返回起始页"
+        diagnostic = String(localized: "阶段：返回起始页")
         AppDiagnostics.shared.log("NAV", "返回应用起始页（显示原生起始页覆盖层）")
         // Keep a harmless blank document underneath. The visible start page is
         // the native SwiftUI overlay, not an empty HTML document.
@@ -990,7 +990,7 @@ final class BrowserController: ObservableObject {
         canGoBack = false
         canGoForward = false
         isLoading = false
-        diagnostic = "阶段：浏览器已重置"
+        diagnostic = String(localized: "阶段：浏览器已重置")
         webViewID = UUID()
     }
 
@@ -1026,8 +1026,9 @@ final class BrowserController: ObservableObject {
     }
 
     func recordStage(_ stage: String, view: WKWebView) {
-        let address = view.url?.absoluteString ?? requestedKey ?? "未知"
-        diagnostic = "阶段：\(stage)\n地址：\(address)\n加载状态：\(view.isLoading ? "加载中" : "已停止")"
+        let address = view.url?.absoluteString ?? requestedKey ?? String(localized: "未知")
+        let loadingText = view.isLoading ? String(localized: "加载中") : String(localized: "已停止")
+        diagnostic = String(localized: "阶段：\(stage)\n地址：\(address)\n加载状态：\(loadingText)")
         AppDiagnostics.shared.log("WEBKIT", "\(stage) url=\(AppDiagnostics.safeURL(view.url)) loading=\(view.isLoading)")
     }
 
@@ -1066,7 +1067,7 @@ final class BrowserController: ObservableObject {
             AppDiagnostics.shared.log("WEBKIT", "请求已发出 导航启动耗时 \(gap) 秒 url=\(AppDiagnostics.safeURL(view.url))")
         }
         navigationStartedAt = Date()
-        recordStage("开始加载", view: view)
+        recordStage(String(localized: "开始加载"), view: view)
         acceptedProgrammaticNavigation = nil
         currentNavigationObject = started
         var addressKeys: [String] = []
@@ -1166,7 +1167,7 @@ final class BrowserController: ObservableObject {
         }
 
         isColdStarting = false
-        let elapsed = navigationStartedAt.map { String(format: "%.1f 秒", Date().timeIntervalSince($0)) } ?? "未知"
+        let elapsed = navigationStartedAt.map { String(localized: "\(String(format: "%.1f", Date().timeIntervalSince($0))) 秒") } ?? String(localized: "未知")
         cancelStallWatchdog()
 
         let canRetry = value.domain == NSURLErrorDomain
@@ -1176,7 +1177,7 @@ final class BrowserController: ObservableObject {
         // 重试一次就能通，不用让用户自己去点刷新。
         if canRetry, let target = lastRequestedURL, automaticRetryUsedToken != navigationToken {
             automaticRetryUsedToken = navigationToken
-            diagnostic = "阶段：连接失败，正在自动重试\n地址：\(target.absoluteString)"
+            diagnostic = String(localized: "阶段：连接失败，正在自动重试\n地址：\(target.absoluteString)")
             requestedKey = nil
             navigationStartedAt = nil
             finishProgress()
@@ -1189,7 +1190,8 @@ final class BrowserController: ObservableObject {
             return
         }
 
-        diagnostic = "阶段：\(stage)\n耗时：\(elapsed)\n失败地址：\(failedURL ?? "未提供")\n错误域：\(value.domain)\n错误码：\(value.code)\n描述：\(value.localizedDescription)\n网络：\(network)"
+        let failedURLText = failedURL ?? String(localized: "未提供")
+        diagnostic = String(localized: "阶段：\(stage)\n耗时：\(elapsed)\n失败地址：\(failedURLText)\n错误域：\(value.domain)\n错误码：\(value.code)\n描述：\(value.localizedDescription)\n网络：\(network)")
         failure = BrowserNavigationFailure(stage: stage, elapsed: elapsed, code: value.code, domain: value.domain, url: failedURL)
         requestedKey = nil
         navigationStartedAt = nil
@@ -1222,7 +1224,8 @@ final class BrowserController: ObservableObject {
         pendingProgrammaticNavigation = nil
         // 不清 watchdogAbortedNavigations：别的旧导航可能还没回 -999。
         cancelStallWatchdog()
-        diagnostic = "阶段：加载完成\n地址：\(view.url?.absoluteString ?? "未知")"
+        let finishedAddress = view.url?.absoluteString ?? String(localized: "未知")
+        diagnostic = String(localized: "阶段：加载完成\n地址：\(finishedAddress)")
         update(view)
         finishProgress()
     }
@@ -2308,7 +2311,7 @@ struct BrowserView: UIViewRepresentable {
                 return sanitizeFileName(last)
             }
             let ext = url.pathExtension
-            let base = url.host ?? "文件下载"
+            let base = url.host ?? String(localized: "文件下载")
             return ext.isEmpty ? base : "\(base).\(ext)"
         }
 
@@ -2339,7 +2342,7 @@ struct BrowserView: UIViewRepresentable {
                 .replacingOccurrences(of: "/", with: "_")
                 .replacingOccurrences(of: ":", with: "_")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            return cleaned.isEmpty ? "文件下载" : cleaned
+            return cleaned.isEmpty ? String(localized: "文件下载") : cleaned
         }
 
         private static func looksLikeHash(_ name: String) -> Bool {
@@ -2358,7 +2361,7 @@ struct BrowserView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            controller.recordStage("页面开始呈现", view: webView)
+            controller.recordStage(String(localized: "页面开始呈现"), view: webView)
             controller.markContentPresented()
             controller.update(webView)
         }
@@ -2372,11 +2375,11 @@ struct BrowserView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            controller.recordError(error, stage: "页面加载失败", phase: .committed, view: webView, navigation: navigation)
+            controller.recordError(error, stage: String(localized: "页面加载失败"), phase: .committed, view: webView, navigation: navigation)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            controller.recordError(error, stage: "连接阶段失败", phase: .provisional, view: webView, navigation: navigation)
+            controller.recordError(error, stage: String(localized: "连接阶段失败"), phase: .provisional, view: webView, navigation: navigation)
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

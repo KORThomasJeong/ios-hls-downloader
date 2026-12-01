@@ -14,7 +14,7 @@ struct BrowserTab: Identifiable {
     var desktopMode: Bool
     var stripMobilePrefix: Bool
 
-    init(id: UUID = UUID(), url: String = "", title: String = "起始页",
+    init(id: UUID = UUID(), url: String = "", title: String = String(localized: "起始页"),
          controller: BrowserController, openedAsLinkTarget: Bool = false,
          desktopMode: Bool = false, stripMobilePrefix: Bool = false) {
         self.id = id
@@ -120,7 +120,7 @@ final class BrowserTabManager: ObservableObject {
     @discardableResult
     func addTab(url: URL? = nil, activate: Bool = true, fromLink: Bool = false) -> UUID {
         let value = url?.absoluteString ?? ""
-        let tab = BrowserTab(url: value, title: url?.host ?? "起始页", controller: BrowserController(),
+        let tab = BrowserTab(url: value, title: url?.host ?? String(localized: "起始页"), controller: BrowserController(),
                              openedAsLinkTarget: fromLink)
         // 带地址的新标签：立刻进入加载态，界面不会先显示一帧起始页。
         if let url { tab.controller.beginColdNavigation(to: url) }

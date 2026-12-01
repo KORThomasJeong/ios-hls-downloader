@@ -19,12 +19,17 @@ final class AppUpdateService: ObservableObject {
 
     /// 内置的 AList 分享地址；分享一旦重建 ID 就变，所以在「检查更新」页留了覆盖入口，
     /// 不必为了换个地址重新打包。
-    private static let defaultManifestURL = "https://alist.xiaokaig.top/sp/Os4q5ImL?type=preview"
+    /// 개인 빌드: 원작자 서버 기본 주소를 비웠다(원본은 alist.xiaokaig.top 공유 주소).
+    private static let defaultManifestURL = ""
 
-    private var manifestURL: URL {
+    /// 개인 빌드: 스위치가 꺼져 있거나 주소가 비어 있으면 nil — 강제 언래핑을 없앴다.
+    private var manifestURL: URL? {
+        guard PersonalBuild.upstreamServicesEnabled else { return nil }
         let override = (UserDefaults.standard.string(forKey: "updateManifestURLOverride") ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return URL(string: override.isEmpty ? Self.defaultManifestURL : override) ?? URL(string: Self.defaultManifestURL)!
+        let address = override.isEmpty ? Self.defaultManifestURL : override
+        guard !address.isEmpty else { return nil }
+        return URL(string: address)
     }
 
     var currentVersion: String {
@@ -79,6 +84,8 @@ final class AppUpdateService: ObservableObject {
     }
 
     func checkForUpdates() async {
+        // 개인 빌드: 원작자 업데이트 서버로 접속하지 않는다.
+        guard PersonalBuild.upstreamServicesEnabled, let manifestURL = self.manifestURL else { return }
         guard !isChecking else { return }
         isChecking = true
         errorMessage = nil
@@ -132,6 +139,7 @@ final class AppUpdateService: ObservableObject {
     }
 
     func openOTA() {
+        guard PersonalBuild.upstreamServicesEnabled else { return }
         guard hasUpdate, let latest, let url = URL(string: latest.otaUrl) else { return }
         UIApplication.shared.open(url)
     }

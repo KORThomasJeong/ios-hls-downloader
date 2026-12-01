@@ -119,7 +119,7 @@ final class BrowserLibraryStore: ObservableObject {
 
 final class DirectVideoDownloadManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published private(set) var progress: Double = 0
-    @Published private(set) var status = "等待下载"
+    @Published private(set) var status = String(localized: "等待下载")
     @Published private(set) var outputURL: URL?
     @Published private(set) var isDownloading = false
     @Published private(set) var isPaused = false
@@ -150,7 +150,7 @@ final class DirectVideoDownloadManager: NSObject, ObservableObject, URLSessionDo
         preferredFileName = fileName
         progress = 0
         outputURL = nil
-        status = "正在下载文件…"
+        status = String(localized: "正在下载文件…")
         isDownloading = true
         isPaused = false
         let newSession = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
@@ -166,9 +166,9 @@ final class DirectVideoDownloadManager: NSObject, ObservableObject, URLSessionDo
         DispatchQueue.main.async {
             if totalBytesExpectedToWrite > 0 {
                 self.progress = min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
-                self.status = "正在下载文件…"
+                self.status = String(localized: "正在下载文件…")
             } else {
-                self.status = "正在下载（服务器未提供总大小）…"
+                self.status = String(localized: "正在下载（服务器未提供总大小）…")
             }
         }
     }
@@ -178,7 +178,7 @@ final class DirectVideoDownloadManager: NSObject, ObservableObject, URLSessionDo
         guard let response = downloadTask.response as? HTTPURLResponse,
               (200..<300).contains(response.statusCode) else {
             let code = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? -1
-            finishWithError("服务器返回 HTTP \(code)")
+            finishWithError(String(localized: "服务器返回 HTTP \(code)"))
             return
         }
 
@@ -242,7 +242,7 @@ final class DirectVideoDownloadManager: NSObject, ObservableObject, URLSessionDo
             DispatchQueue.main.async {
                 self.outputURL = destination
                 self.progress = 1
-                self.status = "文件下载完成"
+                self.status = String(localized: "文件下载完成")
                 self.isDownloading = false
                 self.isPaused = false
                 self.onCompletion?(.success(destination))
@@ -251,7 +251,7 @@ final class DirectVideoDownloadManager: NSObject, ObservableObject, URLSessionDo
                 self.session = nil
             }
         } catch {
-            finishWithError("保存文件失败：\(error.localizedDescription)")
+            finishWithError(String(localized: "保存文件失败：\(error.localizedDescription)"))
         }
     }
 
@@ -263,13 +263,13 @@ final class DirectVideoDownloadManager: NSObject, ObservableObject, URLSessionDo
         guard isDownloading, !isPaused else { return }
         task?.suspend()
         isPaused = true
-        status = "已暂停"
+        status = String(localized: "已暂停")
     }
 
     func resume() {
         guard isDownloading, isPaused else { return }
         isPaused = false
-        status = "正在继续下载…"
+        status = String(localized: "正在继续下载…")
         task?.resume()
     }
 
@@ -282,12 +282,12 @@ final class DirectVideoDownloadManager: NSObject, ObservableObject, URLSessionDo
         session = nil
         isDownloading = false
         isPaused = false
-        status = "已取消"
+        status = String(localized: "已取消")
     }
 
     private func finishWithError(_ message: String) {
         DispatchQueue.main.async {
-            self.status = "下载失败：\(message)"
+            self.status = String(localized: "下载失败：\(message)")
             self.isDownloading = false
             self.isPaused = false
             self.onCompletion?(.failure(NSError(domain: "DirectVideoDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: message])))

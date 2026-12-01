@@ -18,7 +18,7 @@ struct TVBoxSourceView: View {
     @State private var activeResumePosition = 0.0
     @State private var parsedSource: TVBoxParsedSource?
     @State private var isLoading = false
-    @State private var statusMessage = "首次使用请粘贴 TVBox JSON 源地址。"
+    @State private var statusMessage = String(localized: "首次使用请粘贴 TVBox JSON 源地址。")
     @State private var sourceHost = ""
 
     private var sourceHistory: [TVBoxSourceHistoryEntry] {
@@ -74,7 +74,7 @@ struct TVBoxSourceView: View {
                                     ForEach(sourceHistory) { entry in
                                         Button {
                                             sourceAddress = entry.url
-                                            statusMessage = "已填入历史源地址；点击读取按钮才会切换。"
+                                            statusMessage = String(localized: "已填入历史源地址；点击读取按钮才会切换。")
                                         } label: {
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(entry.title)
@@ -124,7 +124,7 @@ struct TVBoxSourceView: View {
                         HStack {
                             Spacer()
                             if isLoading { ProgressView().tint(.white) }
-                            Label(isLoading ? "正在读取影视源…" : "读取并切换源", systemImage: "arrow.triangle.2.circlepath")
+                            Label(isLoading ? String(localized: "正在读取影视源…") : String(localized: "读取并切换源"), systemImage: "arrow.triangle.2.circlepath")
                                 .font(.subheadline.weight(.semibold))
                             Spacer()
                         }
@@ -150,7 +150,7 @@ struct TVBoxSourceView: View {
                         .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                     VStack(alignment: .leading, spacing: 3) {
                         Text("解析缓存").font(.subheadline.weight(.semibold))
-                        Text(parsedSourceCacheJSON.isEmpty ? "暂无已保存的影视源解析缓存" : "已缓存当前影视源，可在此清理")
+                        Text(parsedSourceCacheJSON.isEmpty ? String(localized: "暂无已保存的影视源解析缓存") : String(localized: "已缓存当前影视源，可在此清理"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -159,7 +159,7 @@ struct TVBoxSourceView: View {
                             parsedSourceCacheJSON = ""
                             parsedSource = nil
                             sourceHost = ""
-                            statusMessage = "解析缓存已清理；源地址和源历史保留。"
+                            statusMessage = String(localized: "解析缓存已清理；源地址和源历史保留。")
                         }
                         .font(.subheadline.weight(.semibold))
                     }
@@ -201,9 +201,9 @@ struct TVBoxSourceView: View {
                             Text("已加载").font(.caption.weight(.semibold)).foregroundStyle(.green)
                         }
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                            sourceMetric("站点", value: "\(parsedSource.siteCount)")
-                            sourceMetric("解析器", value: "\(parsedSource.parseCount)")
-                            sourceMetric("直播", value: "\(parsedSource.liveCount)")
+                            sourceMetric(String(localized: "站点"), value: "\(parsedSource.siteCount)")
+                            sourceMetric(String(localized: "解析器"), value: "\(parsedSource.parseCount)")
+                            sourceMetric(String(localized: "直播"), value: "\(parsedSource.liveCount)")
                         }
                         if !sourceHost.isEmpty {
                             Label(sourceHost, systemImage: "server.rack")
@@ -276,7 +276,7 @@ struct TVBoxSourceView: View {
                let cached = try? JSONDecoder().decode(TVBoxParsedSource.self, from: data) {
                 parsedSource = cached
                 sourceHost = URL(string: sourceAddress)?.host ?? ""
-                statusMessage = "已自动恢复上次影视源：\(cached.title)（\(cached.siteCount) 个站点）。"
+                statusMessage = String(localized: "已自动恢复上次影视源：\(cached.title)（\(cached.siteCount) 个站点）。")
             }
         }
         .fullScreenCover(isPresented: Binding(
@@ -339,7 +339,7 @@ struct TVBoxSourceView: View {
                 Text(site.api).font(.caption2).foregroundStyle(.secondary)
                     .textSelection(.enabled).lineLimit(2)
             }
-            Text(enabled ? "浏览分类片单、搜索影视和查看详情" : site.compatibilityDescription)
+            Text(enabled ? String(localized: "浏览分类片单、搜索影视和查看详情") : site.compatibilityDescription)
                 .font(.caption).foregroundStyle(enabled ? Color.secondary : Color.orange)
         }
         .padding(.vertical, 3)
@@ -351,7 +351,7 @@ struct TVBoxSourceView: View {
         let rawAddress = (address ?? sourceAddress).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawAddress.isEmpty, !isLoading else { return }
         isLoading = true
-        statusMessage = "正在下载并检查影视源…"
+        statusMessage = String(localized: "正在下载并检查影视源…")
         defer { isLoading = false }
         do {
             let (source, finalURL) = try await TVBoxSourceParser.fetch(rawAddress)
@@ -362,9 +362,9 @@ struct TVBoxSourceView: View {
                 parsedSourceCacheJSON = cached
             }
             saveHistory(url: rawAddress, title: source.title)
-            statusMessage = "读取成功：\(source.siteCount) 个站点，已加入源历史。"
+            statusMessage = String(localized: "读取成功：\(source.siteCount) 个站点，已加入源历史。")
         } catch {
-            statusMessage = "读取失败：\(error.localizedDescription)"
+            statusMessage = String(localized: "读取失败：\(error.localizedDescription)")
         }
     }
 

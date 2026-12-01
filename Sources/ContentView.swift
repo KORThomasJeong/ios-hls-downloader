@@ -47,8 +47,8 @@ private struct BrowserShortcut: Identifiable, Codable, Equatable {
 
     static let defaults: [BrowserShortcut] = [
         BrowserShortcut(title: "TVBox", icon: "play.tv", url: "", isTVBox: true),
-        BrowserShortcut(title: "百度", icon: "magnifyingglass", url: "https://www.baidu.com", isTVBox: false),
-        BrowserShortcut(title: "必应", icon: "sparkle.magnifyingglass", url: "https://www.bing.com", isTVBox: false),
+        BrowserShortcut(title: String(localized: "百度"), icon: "magnifyingglass", url: "https://www.baidu.com", isTVBox: false),
+        BrowserShortcut(title: String(localized: "必应"), icon: "sparkle.magnifyingglass", url: "https://www.bing.com", isTVBox: false),
         BrowserShortcut(title: "GitHub", icon: "chevron.left.forwardslash.chevron.right", url: "https://github.com", isTVBox: false),
         BrowserShortcut(title: "YouTube", icon: "play.rectangle", url: "https://www.youtube.com", isTVBox: false)
     ]
@@ -254,7 +254,7 @@ struct ContentView: View {
     @State private var errorMessage: String?
     @State private var alistPassword = ""
     @State private var alistOTPCode = ""
-    @State private var alistSettingsStatus = "尚未测试连接"
+    @State private var alistSettingsStatus = String(localized: "尚未测试连接")
     @State private var isTestingAList = false
     @AppStorage("uploadedFileURLs.v1") private var uploadedFileURLsJSON = ""
     @State private var renameTarget: URL?
@@ -291,7 +291,7 @@ struct ContentView: View {
             tabPreviews = TabPreviewStore.loadAll(for: tabManager.tabs.map(\.id))
             TabPreviewStore.prune(keeping: Set(tabManager.tabs.map(\.id)))
             AppDiagnostics.shared.log("APP", "ContentView appeared")
-            if !didCheckAppUpdateThisLaunch {
+            if PersonalBuild.upstreamServicesEnabled, !didCheckAppUpdateThisLaunch {
                 didCheckAppUpdateThisLaunch = true
                 Task {
                     await appUpdateService.checkForUpdates()
@@ -322,7 +322,7 @@ struct ContentView: View {
                 .presentationDragIndicator(.visible)
         }
         .overlay {
-            if showingAppUpdatePrompt, let latest = appUpdateService.latest {
+            if PersonalBuild.upstreamServicesEnabled, showingAppUpdatePrompt, let latest = appUpdateService.latest {
                 AppUpdatePromptCard(
                     version: latest.version,
                     build: latest.build,
@@ -565,7 +565,7 @@ struct ContentView: View {
                                 HStack {
                                     Text("快捷入口").font(.headline)
                                     Spacer()
-                                    Button(isEditingHomeShortcuts ? "完成" : "编辑") {
+                                    Button(isEditingHomeShortcuts ? String(localized: "完成") : String(localized: "编辑")) {
                                         isEditingHomeShortcuts.toggle()
                                     }.font(.subheadline.weight(.medium))
                                 }
@@ -734,8 +734,8 @@ struct ContentView: View {
             } message: {
                 if let request = pendingFileDownload {
                     Text(fileDownloadRenamed
-                         ? "已有同名文件，名字里自动加了序号。来自 \(request.host)。"
-                         : "来自 \(request.host)，可以改个名字再下载。")
+                         ? String(localized: "已有同名文件，名字里自动加了序号。来自 \(request.host)。")
+                         : String(localized: "来自 \(request.host)，可以改个名字再下载。"))
                 }
             }
             .sheet(isPresented: $showingFiles) { filesTab }
@@ -784,7 +784,7 @@ struct ContentView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 Image(systemName: "film").foregroundStyle(.blue)
-                                Text(url.lastPathComponent.isEmpty ? "视频流" : url.lastPathComponent)
+                                Text(url.lastPathComponent.isEmpty ? String(localized: "视频流") : url.lastPathComponent)
                                     .font(.subheadline.weight(.semibold)).lineLimit(1)
                                 Spacer()
                                 if url.pathExtension.lowercased() == "m3u8" {
@@ -799,7 +799,7 @@ struct ContentView: View {
                                 }
                             }
                             Text(url.host ?? url.absoluteString).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                            Text(candidateMetadata[candidateKey(url)] ?? "正在识别…")
+                            Text(candidateMetadata[candidateKey(url)] ?? String(localized: "正在识别…"))
                                 .font(.caption).foregroundStyle(.secondary)
                             HStack {
                                 Button {
@@ -813,8 +813,8 @@ struct ContentView: View {
                                     AppDiagnostics.shared.log("PLAYER", "从嗅探列表直接播放 url=\(AppDiagnostics.safeURL(url))")
                                     showingBrowserCandidates = false
                                     let metadata = candidateMetadata[candidateKey(url)] ?? ""
-                                    let isHLS = metadata.hasPrefix("主播放列表") || metadata.hasPrefix("媒体播放列表")
-                                    let isDirect = metadata.hasPrefix("普通视频直链")
+                                    let isHLS = metadata.hasPrefix(String(localized: "主播放列表")) || metadata.hasPrefix(String(localized: "媒体播放列表"))
+                                    let isDirect = metadata.hasPrefix(String(localized: "普通视频直链"))
                                     openPlayer(
                                         url,
                                         cookies: cookies,
@@ -829,7 +829,7 @@ struct ContentView: View {
                                     )
                                 } label: { Label("播放", systemImage: "play.fill") }
                                     .buttonStyle(.borderedProminent).controlSize(.small)
-                                if (candidateMetadata[candidateKey(url)] ?? "").hasPrefix("普通视频直链") {
+                                if (candidateMetadata[candidateKey(url)] ?? "").hasPrefix(String(localized: "普通视频直链")) {
                                     Button {
                                         AppDiagnostics.shared.log("UI", "点击下载普通视频 url=\(AppDiagnostics.safeURL(url))")
                                         showingBrowserCandidates = false
@@ -891,12 +891,12 @@ struct ContentView: View {
                     NavigationLink {
                         alistSettingsPage
                     } label: {
-                        settingsRow("AList 上传", alistSummary, "icloud.and.arrow.up")
+                        settingsRow(String(localized: "AList 上传"), alistSummary, "icloud.and.arrow.up")
                     }
                     Button {
                         downloadQueue.requestNotificationPermission()
                     } label: {
-                        settingsRow("下载完成通知", "点按申请通知权限", "bell.badge")
+                        settingsRow(String(localized: "下载完成通知"), String(localized: "点按申请通知权限"), "bell.badge")
                     }
                 } header: {
                     Text("服务")
@@ -905,7 +905,7 @@ struct ContentView: View {
                     NavigationLink {
                         diagnosticsSettingsPage
                     } label: {
-                        settingsRow("运行状态与日志", "诊断日志 · 重建浏览器", "stethoscope")
+                        settingsRow(String(localized: "运行状态与日志"), String(localized: "诊断日志 · 重建浏览器"), "stethoscope")
                     }
                 } header: {
                     Text("诊断")
@@ -914,7 +914,7 @@ struct ContentView: View {
                     NavigationLink {
                         settingsTab
                     } label: {
-                        settingsRow("设置", "下载、浏览、服务与关于", "gearshape")
+                        settingsRow(String(localized: "设置"), String(localized: "下载、浏览、服务与关于"), "gearshape")
                     }
                 } header: {
                     Text("设置")
@@ -926,7 +926,7 @@ struct ContentView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(menuEditMode == .active ? "完成排序" : "开始排序") {
+                    Button(menuEditMode == .active ? String(localized: "完成排序") : String(localized: "开始排序")) {
                         menuEditMode = menuEditMode == .active ? .inactive : .active
                     }
                 }
@@ -947,41 +947,41 @@ struct ContentView: View {
             NavigationLink {
                 downloadsTab
             } label: {
-                settingsRow("下载管理", "解析与下载任务", "arrow.down.circle.fill")
+                settingsRow(String(localized: "下载管理"), String(localized: "解析与下载任务"), "arrow.down.circle.fill")
             }
         case "files":
             NavigationLink {
                 filesTab
             } label: {
-                settingsRow("已下载文件", "\(localFiles.count) 个文件", "folder")
+                settingsRow(String(localized: "已下载文件"), String(localized: "\(localFiles.count) 个文件"), "folder")
             }
         case "sniff":
-            menuRow("视频嗅探", candidates.isEmpty ? "暂无候选地址" : "\(candidates.count) 个候选地址", "dot.radiowaves.left.and.right") {
+            menuRow(String(localized: "视频嗅探"), candidates.isEmpty ? String(localized: "暂无候选地址") : String(localized: "\(candidates.count) 个候选地址"),"dot.radiowaves.left.and.right") {
                 showingBrowserMenu = false
                 showingBrowserCandidates = true
             }
         case "history":
-            menuRow("历史记录", "\(library.browsingHistory.count) 条记录", "clock.arrow.circlepath") {
+            menuRow(String(localized: "历史记录"), String(localized: "\(library.browsingHistory.count) 条记录"),"clock.arrow.circlepath") {
                 showingBrowserMenu = false
                 showingBrowsingHistory = true
             }
         case "bookmarks":
-            menuRow("书签", "已收藏 \(library.bookmarks.count) 个页面", "bookmark") {
+            menuRow(String(localized: "书签"), String(localized: "已收藏 \(library.bookmarks.count) 个页面"),"bookmark") {
                 showingBrowserMenu = false
                 showingBookmarks = true
             }
         case "share":
-            menuRow("分享网页", "复制当前页面地址", "square.and.arrow.up") {
+            menuRow(String(localized: "分享网页"), String(localized: "复制当前页面地址"),"square.and.arrow.up") {
                 if let url = currentPageURL { UIPasteboard.general.string = url.absoluteString }
                 showingBrowserMenu = false
             }
         case "refresh":
-            menuRow("刷新网页", "重新加载当前页面", "arrow.clockwise") {
+            menuRow(String(localized: "刷新网页"), String(localized: "重新加载当前页面"),"arrow.clockwise") {
                 browserController.reload()
                 showingBrowserMenu = false
             }
         case "copy":
-            menuRow("复制当前网址", "复制到剪贴板", "doc.on.doc") {
+            menuRow(String(localized: "复制当前网址"), String(localized: "复制到剪贴板"),"doc.on.doc") {
                 if let url = currentPageURL { UIPasteboard.general.string = url.absoluteString }
                 showingBrowserMenu = false
             }
@@ -1045,7 +1045,7 @@ struct ContentView: View {
                                         .overlay {
                                             VStack(spacing: 7) {
                                                 Image(systemName: "safari").font(.system(size: 28)).foregroundStyle(.secondary)
-                                                Text(tab.url.isEmpty ? "起始页" : (URL(string: tab.url)?.host ?? tab.url))
+                                                Text(tab.url.isEmpty ? String(localized: "起始页") :(URL(string: tab.url)?.host ?? tab.url))
                                                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                             }.padding(.horizontal, 8)
                                         }
@@ -1058,7 +1058,7 @@ struct ContentView: View {
                                 }.padding(7)
                             }
                             Text(tab.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text(tab.url.isEmpty ? "新标签页" : tab.url)
+                            Text(tab.url.isEmpty ? String(localized: "新标签页") : tab.url)
                                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                         .padding(9)
@@ -1347,13 +1347,13 @@ struct ContentView: View {
 
     private var shortcutSuggestions: [BrowserShortcut] {
         var values: [BrowserShortcut] = [
-            BrowserShortcut(title: "下载管理", icon: "arrow.down.circle", url: "app://downloads", isTVBox: false),
-            BrowserShortcut(title: "已下载文件", icon: "folder", url: "app://files", isTVBox: false),
-            BrowserShortcut(title: "书签", icon: "bookmark", url: "app://bookmarks", isTVBox: false)
+            BrowserShortcut(title: String(localized: "下载管理"), icon: "arrow.down.circle", url: "app://downloads", isTVBox: false),
+            BrowserShortcut(title: String(localized: "已下载文件"), icon: "folder", url: "app://files", isTVBox: false),
+            BrowserShortcut(title: String(localized: "书签"), icon: "bookmark", url: "app://bookmarks", isTVBox: false)
         ]
         values += tabManager.tabs.compactMap { tab -> BrowserShortcut? in
             guard let url = URL(string: tab.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
-            return BrowserShortcut(title: tab.title.isEmpty ? (url.host ?? "网页") : tab.title, icon: "globe", url: url.absoluteString, isTVBox: false)
+            return BrowserShortcut(title: tab.title.isEmpty ? (url.host ?? String(localized: "网页")) : tab.title, icon: "globe", url: url.absoluteString, isTVBox: false)
         }
         values += library.bookmarks.compactMap { bookmark in
             guard let url = URL(string: bookmark.url) else { return nil }
@@ -1660,22 +1660,22 @@ struct ContentView: View {
                     NavigationLink {
                         browsingSettingsPage
                     } label: {
-                        settingsRow("主页与搜索", browsingSummary, "safari")
+                        settingsRow(String(localized: "主页与搜索"), browsingSummary, "safari")
                     }
                     NavigationLink {
                         sniffingSettingsPage
                     } label: {
-                        settingsRow("嗅探与拦截", sniffingSummary, "dot.radiowaves.left.and.right")
+                        settingsRow(String(localized: "嗅探与拦截"), sniffingSummary, "dot.radiowaves.left.and.right")
                     }
                     NavigationLink {
                         adFilterSettingsPage
                     } label: {
-                        settingsRow("广告拦截", adFilterSummary, "shield.lefthalf.filled")
+                        settingsRow(String(localized: "广告拦截"), adFilterSummary, "shield.lefthalf.filled")
                     }
                     NavigationLink {
                         BrowserDataView(library: library)
                     } label: {
-                        settingsRow("隐私与数据", "Cookie、网站存储、缓存与历史", "trash")
+                        settingsRow(String(localized: "隐私与数据"), String(localized: "Cookie、网站存储、缓存与历史"), "trash")
                     }
                 } header: {
                     Text("浏览")
@@ -1684,12 +1684,12 @@ struct ContentView: View {
                     NavigationLink {
                         downloadSettingsPage
                     } label: {
-                        settingsRow("下载与转封装", "分片 6 路并发 · 输出到 App 文稿目录", "arrow.down.circle")
+                        settingsRow(String(localized: "下载与转封装"), String(localized: "分片 6 路并发 · 输出到 App 文稿目录"), "arrow.down.circle")
                     }
                     NavigationLink {
                         alistSettingsPage
                     } label: {
-                        settingsRow("AList 连接", alistSummary, "icloud.and.arrow.up")
+                        settingsRow(String(localized: "AList 连接"), alistSummary, "icloud.and.arrow.up")
                     }
                     Button {
                         downloadQueue.requestNotificationPermission()
@@ -1710,7 +1710,7 @@ struct ContentView: View {
                     NavigationLink {
                         AppUpdateView()
                     } label: {
-                        settingsRow("检查更新", "当前 \(BuildIdentity.appVersion) (\(BuildIdentity.buildNumber))", "arrow.down.circle")
+                        settingsRow(PersonalBuild.upstreamServicesEnabled ? "检查更新" : "버전 정보", "当前 \(BuildIdentity.appVersion) (\(BuildIdentity.buildNumber))", "arrow.down.circle")
                     }
                 }
             }
@@ -1794,9 +1794,9 @@ struct ContentView: View {
     /// 广告拦截有自己的设置行，这里不再重复报它的状态，只留嗅探与弹窗两类开关。
     private var sniffingSummary: String {
         [
-            hlsSniffingEnabled ? "HLS 嗅探开" : "HLS 嗅探关",
-            videoSniffingEnabled ? "普通视频开" : "普通视频关",
-            popupBlockingEnabled ? "弹窗拦截开" : "弹窗拦截关",
+            hlsSniffingEnabled ? String(localized: "HLS 嗅探开") : String(localized: "HLS 嗅探关"),
+            videoSniffingEnabled ? String(localized: "普通视频开") : String(localized: "普通视频关"),
+            popupBlockingEnabled ? String(localized: "弹窗拦截开") : String(localized: "弹窗拦截关"),
         ].joined(separator: " · ")
     }
 
@@ -1812,17 +1812,17 @@ struct ContentView: View {
     private var browsingSummary: String {
         let home: String
         if browserHomePage == "custom" {
-            home = browserCustomHomeURL.isEmpty ? "自定义主页未填写" : "自定义主页"
+            home = browserCustomHomeURL.isEmpty ? String(localized: "自定义主页未填写") : String(localized: "自定义主页")
         } else {
-            home = "起始页"
+            home = String(localized: "起始页")
         }
-        let engines = ["bing": "必应", "baidu": "百度", "google": "Google", "duckduckgo": "DuckDuckGo"]
+        let engines = ["bing": String(localized: "必应"), "baidu": String(localized: "百度"), "google": "Google", "duckduckgo": "DuckDuckGo"]
         return "\(home) · \(engines[defaultSearchEngine] ?? defaultSearchEngine)"
     }
 
     private var adFilterSummary: String {
-        guard adRedirectBlockingEnabled else { return "已关闭" }
-        return adBlockSummary.isEmpty ? "未下载订阅规则" : adBlockSummary
+        guard adRedirectBlockingEnabled else { return String(localized: "已关闭") }
+        return adBlockSummary.isEmpty ? String(localized: "未下载订阅规则") : adBlockSummary
     }
 
     /// 规则仓库与规则引擎都是单例：仓库管订阅文件和合并文本，引擎管解析与匹配。
@@ -1839,7 +1839,7 @@ struct ContentView: View {
     /// 只展示 host(:port)，不显示账号、密码和路径。
     private var alistSummary: String {
         let raw = alistBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else { return "未配置" }
+        guard !raw.isEmpty else { return String(localized: "未配置") }
 
         let candidate = raw.contains("://") ? raw : "http://\(raw)"
         guard let url = URL(string: candidate),
@@ -1847,7 +1847,7 @@ struct ContentView: View {
               scheme == "http" || scheme == "https",
               let host = url.host,
               !host.isEmpty else {
-            return "未配置"
+            return String(localized: "未配置")
         }
 
         // 只有真正不同于该协议的默认端口时才带出来，避免 https://host:443 这种噪音。
@@ -1855,17 +1855,17 @@ struct ContentView: View {
         if let port = url.port, port != defaultPort {
             // Foundation 对 IPv6 一般已经去掉方括号，但别赌：已带括号就原样用，避免 [[::1]]。
             let shownHost = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
-            return "已配置 · \(shownHost):\(port)"
+            return String(localized: "已配置 · \(shownHost):\(String(port))")
         }
-        return "已配置 · \(host)"
+        return String(localized: "已配置 · \(host)")
     }
 
     private var downloadSettingsPage: some View {
         List {
             Section("下载") {
-                LabeledContent("分片并发", value: "6 路")
-                LabeledContent("失败重试", value: "最多 3 次")
-                LabeledContent("输出位置", value: "App 文稿目录")
+                LabeledContent("分片并发", value: String(localized: "6 路"))
+                LabeledContent("失败重试", value: String(localized: "最多 3 次"))
+                LabeledContent("输出位置", value: String(localized: "App 文稿目录"))
             }
             Section {
                 // 数据源在 DownloadCapabilities，和「检查更新」页共用一份。
@@ -1896,7 +1896,7 @@ struct ContentView: View {
                     HStack {
                         Text("广告域名拦截")
                         Spacer()
-                        Text(adRedirectBlockingEnabled ? "已开启" : "已关闭")
+                        Text(adRedirectBlockingEnabled ? String(localized: "已开启") : String(localized: "已关闭"))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -1982,8 +1982,8 @@ struct ContentView: View {
                 Toggle("恢复上次打开的标签页", isOn: $restoreTabsOnLaunch)
             } footer: {
                 Text(restoreTabsOnLaunch
-                     ? "下次启动会按上次的标签顺序恢复并重新加载页面。"
-                     : "下次启动只打开一个起始页。")
+                     ? String(localized: "下次启动会按上次的标签顺序恢复并重新加载页面。")
+                     : String(localized: "下次启动只打开一个起始页。"))
             }
         }
         .navigationTitle("主页与搜索")
@@ -1999,8 +1999,8 @@ struct ContentView: View {
                 Toggle("网页资源拦截（较慢）", isOn: $adBlockResourceRulesEnabled)
             } footer: {
                 Text(adBlockFullRules
-                     ? "完整规则最多使用 30,000 个广告域名，只拦截整站跳转，不编译到 WebKit。"
-                     : "默认使用 12,000 个广告域名和 3,000 条元素隐藏规则，只拦截整站跳转，页面打开速度不受规则条数影响。")
+                     ? String(localized: "完整规则最多使用 30,000 个广告域名，只拦截整站跳转，不编译到 WebKit。")
+                     : String(localized: "默认使用 12,000 个广告域名和 3,000 条元素隐藏规则，只拦截整站跳转，页面打开速度不受规则条数影响。"))
                 Text("“网页资源拦截”会额外编译 WebKit 内容拦截器去挡图片、脚本等资源，首次编译较慢，一般不需要开。")
             }
             Section {
@@ -2020,7 +2020,7 @@ struct ContentView: View {
                     HStack {
                         Text("规则订阅")
                         Spacer()
-                        Text(adStore.activeRuleCount > 0 ? "\(adStore.activeRuleCount.formatted()) 条" : "未更新")
+                        Text(adStore.activeRuleCount > 0 ? String(localized: "\(adStore.activeRuleCount.formatted()) 条") : String(localized: "未更新"))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -2115,7 +2115,7 @@ struct ContentView: View {
                     Button("清除密码", role: .destructive) {
                         AListCredentialStore.deletePassword()
                         alistPassword = ""
-                        alistSettingsStatus = "已清除本机保存的密码"
+                        alistSettingsStatus = String(localized: "已清除本机保存的密码")
                     }
                     .font(.caption)
                 }
@@ -2159,7 +2159,7 @@ struct ContentView: View {
                     Section("播放列表信息") {
                         LabeledContent("分片数量", value: "\(parsedSegmentCount)")
                         LabeledContent("时长", value: formattedDuration(parsedDuration))
-                        LabeledContent("类型", value: parsedIsEndList ? "VOD 点播" : "非完整列表")
+                        LabeledContent("类型", value: parsedIsEndList ? String(localized: "VOD 点播") : String(localized: "非完整列表"))
                     }
                 } else {
                     Section("选择清晰度") {
@@ -2167,8 +2167,8 @@ struct ContentView: View {
                             Button { selectedVariantURL = variant.url } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(variant.resolution ?? "清晰度未知").font(.headline)
-                                        Text(variant.bandwidth > 0 ? String(format: "%.2f Mbps", Double(variant.bandwidth) / 1_000_000) : "码率未知")
+                                        Text(variant.resolution ?? String(localized: "清晰度未知")).font(.headline)
+                                        Text(variant.bandwidth > 0 ? String(format: "%.2f Mbps", Double(variant.bandwidth) / 1_000_000) : String(localized: "码率未知"))
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
@@ -2240,7 +2240,7 @@ struct ContentView: View {
             fileName: name.isEmpty ? nil : name
         )
         AppDiagnostics.shared.log("DOWNLOAD", "已转入下载队列：\(item.title) 来自 \(request.host)")
-        showDownloadToast("已加入下载队列：\(item.title)")
+        showDownloadToast(String(localized: "已加入下载队列：\(item.title)"))
     }
 
     private func showDownloadToast(_ text: String) {
@@ -2382,7 +2382,9 @@ struct ContentView: View {
         candidates.insert(url, at: 0)
         let ext = url.pathExtension.lowercased()
         let isDirectVideo = isDirectVideoResponse || ["mp4", "m4v", "mov", "webm", "mkv", "avi"].contains(ext)
-        candidateMetadata[key] = isDirectVideo ? "普通视频直链 · 正在获取大小…" : "正在识别播放列表…"
+        candidateMetadata[key] = isDirectVideo
+            ? String(localized: "普通视频直链") + " · " + String(localized: "正在获取大小…")
+            : String(localized: "正在识别播放列表…")
         if candidates.count > 20 {
             let removed = candidates.suffix(from: 20)
             for item in removed {
@@ -2425,9 +2427,9 @@ struct ContentView: View {
                         candidateSizes[key] = bytes
                         let formatter = ByteCountFormatter()
                         formatter.countStyle = .file
-                        candidateMetadata[key] = "普通视频直链 · " + formatter.string(fromByteCount: bytes)
+                        candidateMetadata[key] = String(localized: "普通视频直链") + " · " + formatter.string(fromByteCount: bytes)
                     } else {
-                        candidateMetadata[key] = "普通视频直链 · 大小未知"
+                        candidateMetadata[key] = String(localized: "普通视频直链") + " · " + String(localized: "大小未知")
                     }
                 }
             }
@@ -2439,26 +2441,26 @@ struct ContentView: View {
                 let result = try await downloader.inspectPlaylist(url, cookies: cookies)
                 guard candidates.contains(where: { candidateKey($0) == key }) else { return }
                 if !result.variants.isEmpty {
-                    candidateMetadata[key] = "主播放列表 · \(result.variants.count) 个清晰度"
+                    candidateMetadata[key] = String(localized: "主播放列表") + " · " + String(localized: "\(result.variants.count) 个清晰度")
                     for variant in result.variants {
                         let variantKey = candidateKey(variant.url)
-                        let resolution = variant.resolution ?? "分辨率未知"
+                        let resolution = variant.resolution ?? String(localized: "分辨率未知")
                         let bitrate = variant.bandwidth > 0
                             ? String(format: "%.2f Mbps", Double(variant.bandwidth) / 1_000_000)
-                            : "码率未知"
+                            : String(localized: "码率未知")
                         candidateMetadata[variantKey] = "\(resolution) · \(bitrate)"
                     }
                 } else if result.segmentCount > 0 {
-                    if candidateMetadata[key] == nil || candidateMetadata[key] == "正在识别播放列表…" {
-                        candidateMetadata[key] = "媒体播放列表 · \(result.segmentCount) 个分片"
+                    if candidateMetadata[key] == nil || candidateMetadata[key] == String(localized: "正在识别播放列表…") {
+                        candidateMetadata[key] = String(localized: "媒体播放列表") + " · " + String(localized: "\(result.segmentCount) 个分片")
                     }
-                } else if candidateMetadata[key] == nil || candidateMetadata[key] == "正在识别播放列表…" {
-                    candidateMetadata[key] = "播放列表已读取，未发现清晰度信息"
+                } else if candidateMetadata[key] == nil || candidateMetadata[key] == String(localized: "正在识别播放列表…") {
+                    candidateMetadata[key] = String(localized: "播放列表已读取，未发现清晰度信息")
                 }
             } catch {
                 if candidates.contains(where: { candidateKey($0) == key }),
-                   candidateMetadata[key] == nil || candidateMetadata[key] == "正在识别播放列表…" {
-                    candidateMetadata[key] = "暂时无法读取播放列表"
+                   candidateMetadata[key] == nil || candidateMetadata[key] == String(localized: "正在识别播放列表…") {
+                    candidateMetadata[key] = String(localized: "暂时无法读取播放列表")
                 }
             }
         }
@@ -2500,7 +2502,7 @@ struct ContentView: View {
         let raw = browserAddress
             .replacingOccurrences(of: "https://", with: "")
             .replacingOccurrences(of: "http://", with: "")
-        let host = raw.split(separator: "/").first.map(String.init) ?? "新标签页"
+        let host = raw.split(separator: "/").first.map(String.init) ?? String(localized: "新标签页")
         return VStack(spacing: 14) {
             ProgressView(value: browserController.showsNavigationProgress ? browserController.estimatedProgress : 0)
                 .progressViewStyle(.linear)
@@ -2538,7 +2540,7 @@ struct ContentView: View {
     private func copyCurrentPageURL() {
         guard let url = currentPageURL else { return }
         UIPasteboard.general.string = url.absoluteString
-        addressCopyFeedback = "已复制网页地址"
+        addressCopyFeedback = String(localized: "已复制网页地址")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { addressCopyFeedback = nil }
     }
 
@@ -2672,7 +2674,7 @@ struct ContentView: View {
     private func loadAListDirectories() {
         let password = alistPassword.isEmpty ? (AListCredentialStore.loadPassword() ?? "") : alistPassword
         guard !alistBaseURL.isEmpty, !alistUsername.isEmpty, !password.isEmpty else {
-            errorMessage = "请先在设置中配置并测试 AList 登录。"
+            errorMessage = String(localized: "请先在设置中配置并测试 AList 登录。")
             showingAListDirectoryPicker = false
             return
         }
@@ -2688,7 +2690,7 @@ struct ContentView: View {
                 )
                 alistDirectories = result
             } catch {
-                errorMessage = "读取 AList 目录失败：\(error.localizedDescription)"
+                errorMessage = String(localized: "读取 AList 目录失败：\(error.localizedDescription)")
             }
             isLoadingAListDirectories = false
         }
@@ -2716,11 +2718,11 @@ struct ContentView: View {
     private func testAListConnection() {
         let password = effectiveAListPassword
         guard !password.isEmpty else {
-            alistSettingsStatus = "密码为空：请重新输入，或检查本机钥匙串中是否保存了密码。"
+            alistSettingsStatus = String(localized: "密码为空：请重新输入，或检查本机钥匙串中是否保存了密码。")
             return
         }
         isTestingAList = true
-        alistSettingsStatus = "正在连接 AList…"
+        alistSettingsStatus = String(localized: "正在连接 AList…")
         Task {
             do {
                 try await alistUploader.testConnection(
@@ -2732,10 +2734,10 @@ struct ContentView: View {
                 try AListCredentialStore.save(password: password)
                 await MainActor.run {
                     alistPassword = password
-                    alistSettingsStatus = "连接成功，账号密码已安全保存"
+                    alistSettingsStatus = String(localized: "连接成功，账号密码已安全保存")
                 }
             } catch {
-                await MainActor.run { alistSettingsStatus = "连接失败：\(error.localizedDescription)" }
+                await MainActor.run { alistSettingsStatus = String(localized: "连接失败：\(error.localizedDescription)") }
             }
             await MainActor.run { isTestingAList = false }
         }
@@ -2746,7 +2748,7 @@ struct ContentView: View {
         guard !alistBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !alistUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !password.isEmpty else {
-            errorMessage = "请先到设置 → AList 连接，填写服务器地址、账号和密码并测试连接。"
+            errorMessage = String(localized: "请先到设置 → AList 连接，填写服务器地址、账号和密码并测试连接。")
             return
         }
 
@@ -2785,7 +2787,7 @@ struct ContentView: View {
                 )
                 persistUploadedFile(fileURL)
             } catch {
-                errorMessage = "AList 上传失败：\(error.localizedDescription)"
+                errorMessage = String(localized: "AList 上传失败：\(error.localizedDescription)")
             }
         }
     }
@@ -2801,21 +2803,21 @@ struct ContentView: View {
             let raw = browserCustomHomeURL.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !raw.isEmpty else {
                 browserAddress = ""
-                tabManager.update(tabManager.activeTabID, url: "", title: "起始页")
+                tabManager.update(tabManager.activeTabID, url: "", title: String(localized: "起始页"))
                 browserController.showStartPage()
                 return
             }
             let normalized = raw.contains("://") ? raw : "https://" + raw
             guard let url = URL(string: normalized), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else {
-                errorMessage = "主页网址无效，请在设置中检查。"
+                errorMessage = String(localized: "主页网址无效，请在设置中检查。")
                 return
             }
             browserAddress = url.absoluteString
-            tabManager.update(tabManager.activeTabID, url: url.absoluteString, title: url.host ?? "主页")
+            tabManager.update(tabManager.activeTabID, url: url.absoluteString, title: url.host ?? String(localized: "主页"))
             browserController.load(url)
         } else {
             browserAddress = ""
-            tabManager.update(tabManager.activeTabID, url: "", title: "起始页")
+            tabManager.update(tabManager.activeTabID, url: "", title: String(localized: "起始页"))
             browserController.showStartPage()
         }
     }
@@ -2866,7 +2868,7 @@ struct ContentView: View {
         let raw = directFileURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalized = raw.contains("://") ? raw : "https://" + raw
         guard let url = URL(string: normalized), ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else {
-            errorMessage = "请输入有效的 HTTP 或 HTTPS 文件直链。"
+            errorMessage = String(localized: "请输入有效的 HTTP 或 HTTPS 文件直链。")
             return
         }
         downloadQueue.enqueueDirect(url, referrer: currentPageURL)
@@ -2878,7 +2880,7 @@ struct ContentView: View {
         let raw = directURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalized = raw.contains("://") ? raw : "https://" + raw
         guard let url = URL(string: normalized), ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else {
-            errorMessage = "请输入有效的 HTTP 或 HTTPS M3U8 地址。"
+            errorMessage = String(localized: "请输入有效的 HTTP 或 HTTPS M3U8 地址。")
             return
         }
         inspect(url, cookies: [], presentSheet: true)
@@ -2924,7 +2926,7 @@ struct ContentView: View {
     }
 
     private func formattedDuration(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds > 0 else { return "未知" }
+        guard seconds.isFinite, seconds > 0 else { return String(localized: "未知") }
         let total = Int(seconds.rounded())
         let hours = total / 3600, minutes = (total % 3600) / 60, secs = total % 60
         return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, secs) : String(format: "%d:%02d", minutes, secs)
@@ -2965,7 +2967,7 @@ struct ContentView: View {
                 pendingDeleteSourceURL = url
                 showingDeleteSourcePrompt = true
             } catch {
-                errorMessage = "TS 封装失败：\(error.localizedDescription)"
+                errorMessage = String(localized: "TS 封装失败：\(error.localizedDescription)")
             }
             packagingFiles.remove(url.path)
         }
@@ -2980,14 +2982,14 @@ struct ContentView: View {
     private func renameSelectedFile() {
         guard let source = renameTarget else { return }
         let stem = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !stem.isEmpty else { errorMessage = "文件名不能为空。"; return }
+        guard !stem.isEmpty else { errorMessage = String(localized: "文件名不能为空。"); return }
         let safeStem = stem.replacingOccurrences(of: "/", with: "_")
         let destination = source.deletingLastPathComponent()
             .appendingPathComponent(safeStem)
             .appendingPathExtension(source.pathExtension)
         guard destination != source else { renameTarget = nil; return }
         guard !FileManager.default.fileExists(atPath: destination.path) else {
-            errorMessage = "同名文件已存在，请换一个名称。"
+            errorMessage = String(localized: "同名文件已存在，请换一个名称。")
             return
         }
         do {
@@ -3005,7 +3007,7 @@ struct ContentView: View {
             renameTarget = nil
             refreshFiles()
         } catch {
-            errorMessage = "重命名失败：\(error.localizedDescription)"
+            errorMessage = String(localized: "重命名失败：\(error.localizedDescription)")
         }
     }
 
@@ -3097,7 +3099,7 @@ struct ContentView: View {
     private var fileGroups: [FileGroup] {
         let files = filteredFiles
         guard fileSortOrder == .time else {
-            return files.isEmpty ? [] : [FileGroup(title: "共 \(files.count) 个文件", files: files)]
+            return files.isEmpty ? [] : [FileGroup(title: String(localized: "共 \(files.count) 个文件"), files: files)]
         }
         var order: [String] = []
         var buckets: [String: [URL]] = [:]
@@ -3112,7 +3114,7 @@ struct ContentView: View {
     private static let fileTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M月d日 HH:mm"
+        formatter.dateFormat = String(localized: "M月d日 HH:mm")
         return formatter
     }()
 
@@ -3128,10 +3130,10 @@ struct ContentView: View {
 
     private func fileGroupLabel(for date: Date) -> String {
         let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return "今天" }
-        if calendar.isDateInYesterday(date) { return "昨天" }
-        if let week = calendar.dateInterval(of: .weekOfYear, for: Date()), week.contains(date) { return "本周" }
-        return "更早"
+        if calendar.isDateInToday(date) { return String(localized: "今天") }
+        if calendar.isDateInYesterday(date) { return String(localized: "昨天") }
+        if let week = calendar.dateInterval(of: .weekOfYear, for: Date()), week.contains(date) { return String(localized: "本周") }
+        return String(localized: "更早")
     }
 
     private func fileSize(_ url: URL) -> String {
@@ -3160,8 +3162,8 @@ struct AppDiagnosticsLogView: View {
 
     private var previewText: String {
         let text = diagnostics.recentText
-        guard !showFullLog else { return text.isEmpty ? "暂无日志" : text }
-        guard !text.isEmpty else { return "暂无日志" }
+        guard !showFullLog else { return text.isEmpty ? String(localized: "暂无日志") : text }
+        guard !text.isEmpty else { return String(localized: "暂无日志") }
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         return lines.suffix(120).joined(separator: "\n")
     }
@@ -3189,13 +3191,13 @@ struct AppDiagnosticsLogView: View {
                     .font(.system(size: 10, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button(showFullLog ? "只看最近 120 行" : "加载完整日志") {
+                Button(showFullLog ? String(localized: "只看最近 120 行") : String(localized: "加载完整日志")) {
                     showFullLog.toggle()
                     if showFullLog { diagnostics.refresh() }
                 }
                 .font(.caption)
             } header: {
-                Text(showFullLog ? "完整日志" : "最近 120 行")
+                Text(showFullLog ? String(localized: "完整日志") : String(localized: "最近 120 行"))
             } footer: {
                 Text("从应用启动开始记录，最多约 2MB；相同事件自动合并；复制仅包含最近 200 行。")
             }

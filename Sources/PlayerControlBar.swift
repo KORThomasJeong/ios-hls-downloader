@@ -95,7 +95,7 @@ struct PlayerControlBar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(isPlaying ? "暂停" : "播放")
+                .accessibilityLabel(isPlaying ? String(localized: "暂停") : String(localized: "播放"))
 
                 if canNext {
                     Button(action: onNext) {

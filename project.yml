@@ -1,6 +1,7 @@
 name: HLSDownloader
 options:
-  bundleIdPrefix: app.giraffe8913
+  bundleIdPrefix: app.personal
+  developmentLanguage: zh-Hans
   deploymentTarget:
     iOS: "16.0"
   generateEmptyDirectories: true
@@ -27,6 +28,9 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         UIUserInterfaceStyle: Automatic
         CFBundleIconName: AppIcon
+        CFBundleLocalizations:
+          - zh-Hans
+          - ko
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         InternalGitCommit: $(INTERNAL_GIT_COMMIT)
@@ -37,10 +41,12 @@ targets:
         # 浏览器要能打开只有 http 的站点。只放开 WKWebView 里的明文加载，
         # App 自身的 URLSession 仍然强制 HTTPS（-1022 就是这里默认策略拦掉的）。
         NSAppTransportSecurity:
-          NSAllowsArbitraryLoadsInWebContent: true
+          # 개인 빌드: http 전용 사이트의 재생목록·조각도 내려받을 수 있게 앱 전체에서 허용한다.
+          # (NSAllowsArbitraryLoadsInWebContent 가 있으면 이 키가 무시되므로 하나만 둔다.)
+          NSAllowsArbitraryLoads: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.giraffe8913.agate4338
+        PRODUCT_BUNDLE_IDENTIFIER: app.personal.hlsdownloader
         PRODUCT_NAME: HLSDownloader
         MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: "1"
@@ -49,8 +55,4 @@ targets:
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-        CODE_SIGNING_ALLOWED: YES
-        CODE_SIGN_STYLE: Manual
-        DEVELOPMENT_TEAM: H36U2JZ699
-        CODE_SIGN_IDENTITY: "iPhone Distribution: HUSSAIN ALNAJAR (H36U2JZ699)"
-        PROVISIONING_PROFILE_SPECIFIER: "00008140-0016590226F1801CS99YMR"
+        CODE_SIGNING_ALLOWED: "NO"

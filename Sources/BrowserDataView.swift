@@ -49,7 +49,7 @@ final class BrowserDataModel: ObservableObject {
             BrowserDataCategory(
                 id: "cookies",
                 title: "Cookie",
-                detail: "登录状态与站点偏好",
+                detail: String(localized: "登录状态与站点偏好"),
                 icon: "key.fill",
                 dataTypes: [WKWebsiteDataTypeCookies],
                 clearsURLCache: false,
@@ -57,8 +57,8 @@ final class BrowserDataModel: ObservableObject {
             ),
             BrowserDataCategory(
                 id: "storage",
-                title: "网站存储",
-                detail: "localStorage、IndexedDB、Service Worker",
+                title: String(localized: "网站存储"),
+                detail: String(localized: "localStorage、IndexedDB、Service Worker"),
                 icon: "externaldrive.fill",
                 dataTypes: [
                     WKWebsiteDataTypeLocalStorage,
@@ -73,8 +73,8 @@ final class BrowserDataModel: ObservableObject {
             ),
             BrowserDataCategory(
                 id: "cache",
-                title: "缓存文件",
-                detail: "网页缓存（磁盘 + 内存 + URLCache）",
+                title: String(localized: "缓存文件"),
+                detail: String(localized: "网页缓存（磁盘 + 内存 + URLCache）"),
                 icon: "shippingbox.fill",
                 dataTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache],
                 clearsURLCache: true,
@@ -82,8 +82,8 @@ final class BrowserDataModel: ObservableObject {
             ),
             BrowserDataCategory(
                 id: "history",
-                title: "浏览历史",
-                detail: "本机访问记录",
+                title: String(localized: "浏览历史"),
+                detail: String(localized: "本机访问记录"),
                 icon: "clock.arrow.circlepath",
                 dataTypes: [],
                 clearsURLCache: false,
@@ -247,8 +247,8 @@ final class BrowserDataModel: ObservableObject {
             library?.clearBrowsingHistory()
         }
 
-        let names = targets.map(\.title).joined(separator: "、")
-        statusMessage = "已清除：\(names)"
+        let names = targets.map(\.title).joined(separator: String(localized: "、"))
+        statusMessage = String(localized: "已清除：\(names)")
         AppDiagnostics.shared.log("DATA", "清除浏览器数据：\(names)，类型 \(types.count) 项")
         await refresh()
     }
@@ -269,8 +269,8 @@ struct BrowserDataView: View {
                         Text("正在统计当前占用…").font(.caption).foregroundStyle(.secondary)
                     }
                 } else {
-                    LabeledContent("网站数据", value: "\(model.siteCount) 个站点 · \(model.recordCount) 条记录")
-                    LabeledContent("URLCache", value: "\(Self.bytesText(model.urlCacheDiskBytes)) 磁盘 / \(Self.bytesText(model.urlCacheMemoryBytes)) 内存")
+                    LabeledContent("网站数据", value: String(localized: "\(model.siteCount) 个站点 · \(model.recordCount) 条记录"))
+                    LabeledContent("URLCache", value: String(localized: "\(Self.bytesText(model.urlCacheDiskBytes)) 磁盘 / \(Self.bytesText(model.urlCacheMemoryBytes)) 内存"))
                 }
             } header: {
                 Text("当前占用")
@@ -330,8 +330,8 @@ struct BrowserDataView: View {
                             ProgressView().padding(.trailing, 6)
                         }
                         Text(model.selectedCategories.isEmpty
-                             ? "未选择任何内容"
-                             : "清除所选（\(Self.bytesText(model.selectedBytes))）")
+                             ? String(localized: "未选择任何内容")
+                             : String(localized: "清除所选（\(Self.bytesText(model.selectedBytes))）"))
                         Spacer()
                     }
                 }
@@ -363,7 +363,7 @@ struct BrowserDataView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text(model.selectedCategories.map(\.title).joined(separator: "、") + " 将被删除，无法恢复。")
+            Text(String(localized: "\(model.selectedCategories.map(\.title).joined(separator: String(localized: "、"))) 将被删除，无法恢复。"))
         }
     }
 

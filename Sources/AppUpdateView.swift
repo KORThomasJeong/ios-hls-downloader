@@ -21,6 +21,8 @@ struct AppUpdateView: View {
             } header: {
                 Text("支持格式")
             }
+            // 개인 빌드: 업데이트 확인·업데이트 소스 구역은 숨기고 버전 정보만 남긴다.
+            if PersonalBuild.upstreamServicesEnabled {
             Section("最新版本") {
                 if let latest = updateService.latest {
                     LabeledContent("版本", value: latest.version)
@@ -75,11 +77,12 @@ struct AppUpdateView: View {
             } footer: {
                 Text("AList 分享重建后 ID 会变，在这里填新地址即可，不用重新打包。")
             }
+            }
         }
-        .navigationTitle("检查更新")
+        .navigationTitle(PersonalBuild.upstreamServicesEnabled ? "检查更新" : "버전 정보")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            if updateService.latest == nil && updateService.errorMessage == nil {
+            if PersonalBuild.upstreamServicesEnabled && updateService.latest == nil && updateService.errorMessage == nil {
                 await updateService.checkForUpdates()
             }
         }

@@ -55,12 +55,12 @@ struct TVBoxCatalogView: View {
             if !hasSearched {
                 Section("片单分类") {
                     if categories.isEmpty {
-                        Text(isLoadingCatalog ? "正在读取分类…" : "该站点未提供分类，显示全部片单")
+                        Text(isLoadingCatalog ? String(localized: "正在读取分类…") : String(localized: "该站点未提供分类，显示全部片单"))
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                categoryButton(title: "全部", id: nil)
+                                categoryButton(title: String(localized: "全部"), id: nil)
                                 ForEach(displayCategories) { category in
                                     categoryButton(title: category.name, id: category.id)
                                 }
@@ -105,15 +105,15 @@ struct TVBoxCatalogView: View {
                 }
             }
 
-            Section(hasSearched ? "搜索结果" : "视频片单") {
+            Section(hasSearched ? String(localized: "搜索结果") : String(localized: "视频片单")) {
                 if (hasSearched && isSearching || !hasSearched && isLoadingCatalog) && visibleVideos.isEmpty {
-                    HStack { Spacer(); ProgressView(hasSearched ? "正在搜索…" : "正在加载片单…"); Spacer() }
+                    HStack { Spacer(); ProgressView(hasSearched ? String(localized: "正在搜索…") : String(localized: "正在加载片单…")); Spacer() }
                 } else if visibleVideos.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: "film").font(.largeTitle).foregroundStyle(.tertiary)
-                        Text(hasSearched ? "没有搜索结果" : "暂无片单")
+                        Text(hasSearched ? String(localized: "没有搜索结果") : String(localized: "暂无片单"))
                             .font(.headline)
-                        Text(hasSearched ? "换一个关键词试试。" : "可以切换分类，或使用上方搜索。")
+                        Text(hasSearched ? String(localized: "换一个关键词试试。") : String(localized: "可以切换分类，或使用上方搜索。"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
@@ -258,7 +258,7 @@ struct TVBoxCatalogView: View {
             searchResults = try await TVBoxAPIClient.search(site: site, keyword: term, page: targetPage)
             page = targetPage
         } catch {
-            errorMessage = "搜索失败：\(error.localizedDescription)"
+            errorMessage = String(localized: "搜索失败：\(error.localizedDescription)")
         }
     }
 
@@ -275,7 +275,7 @@ struct TVBoxCatalogView: View {
             page = targetPage
             selectedCategoryID = categoryID
         } catch {
-            errorMessage = "片单加载失败：\(error.localizedDescription)"
+            errorMessage = String(localized: "片单加载失败：\(error.localizedDescription)")
         }
     }
 }
@@ -411,7 +411,7 @@ struct TVBoxVideoDetailView: View {
                 AppDiagnostics.shared.log("TVBOX", "详情加载完成 site=\(site.name) video=\(video.name) routes=\(result.playSources.count) seconds=\(String(format: "%.1f", Date().timeIntervalSince(started)))")
             } catch {
                 guard !Task.isCancelled else { return }
-                errorMessage = "线路读取失败：\(error.localizedDescription)"
+                errorMessage = String(localized: "线路读取失败：\(error.localizedDescription)")
                 AppDiagnostics.shared.log("TVBOX", "详情加载失败 video=\(video.name) error=\(error.localizedDescription)")
             }
             if !Task.isCancelled { isLoading = false }

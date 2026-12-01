@@ -14,17 +14,17 @@ struct TVBoxSite: Identifiable, Hashable, Codable {
         case 0: return "XML CMS"
         case 1: return "JSON CMS"
         case 3: return "Spider"
-        case 4: return "扩展 API"
-        default: return "未知类型（\(type)）"
+        case 4: return String(localized: "扩展 API")
+        default: return String(localized: "未知类型（\(type)）")
         }
     }
 
     var compatibilityDescription: String {
         switch type {
-        case 0, 1: return "支持标准 CMS 搜索、详情与直链播放"
-        case 3: return "暂不执行 Spider"
-        case 4: return "暂不执行扩展 API"
-        default: return "暂不支持此类型"
+        case 0, 1: return String(localized: "支持标准 CMS 搜索、详情与直链播放")
+        case 3: return String(localized: "暂不执行 Spider")
+        case 4: return String(localized: "暂不执行扩展 API")
+        default: return String(localized: "暂不支持此类型")
         }
     }
 }
@@ -128,15 +128,15 @@ enum TVBoxSourceError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidURL: return "请输入有效的 HTTP 或 HTTPS JSON 源地址。"
-        case .httpStatus(let code): return "站点返回 HTTP \(code)。"
-        case .responseTooLarge: return "源文件或接口响应超过 10 MB，已停止读取。"
-        case .invalidJSON: return "响应不是有效的 JSON 或 XML CMS 数据。"
-        case .missingSites: return "JSON 中没有找到 sites 站点列表。"
-        case .unsupportedSite: return "该站点类型暂不支持搜索，请选择 XML CMS 或 JSON CMS 站点。"
-        case .emptyKeyword: return "请输入要搜索的影视名称。"
-        case .invalidResponse: return "站点没有返回可识别的影视列表。"
-        case .noPlayableAddress: return "该集没有可直接播放的 HTTP/HTTPS 地址。"
+        case .invalidURL: return String(localized: "请输入有效的 HTTP 或 HTTPS JSON 源地址。")
+        case .httpStatus(let code): return String(localized: "站点返回 HTTP \(code)。")
+        case .responseTooLarge: return String(localized: "源文件或接口响应超过 10 MB，已停止读取。")
+        case .invalidJSON: return String(localized: "响应不是有效的 JSON 或 XML CMS 数据。")
+        case .missingSites: return String(localized: "JSON 中没有找到 sites 站点列表。")
+        case .unsupportedSite: return String(localized: "该站点类型暂不支持搜索，请选择 XML CMS 或 JSON CMS 站点。")
+        case .emptyKeyword: return String(localized: "请输入要搜索的影视名称。")
+        case .invalidResponse: return String(localized: "站点没有返回可识别的影视列表。")
+        case .noPlayableAddress: return String(localized: "该集没有可直接播放的 HTTP/HTTPS 地址。")
         }
     }
 }
@@ -181,7 +181,7 @@ enum TVBoxSourceParser {
             let ext = raw["ext"] as? String
             return TVBoxSite(
                 id: key,
-                name: (name?.isEmpty == false ? name! : "未命名站点"),
+                name: (name?.isEmpty == false ? name! : String(localized: "未命名站点")),
                 api: resolvedAPI,
                 type: type,
                 searchable: (raw["searchable"] as? Bool) ?? true,
@@ -189,7 +189,7 @@ enum TVBoxSourceParser {
             )
         }
         return TVBoxParsedSource(
-            title: (root["name"] as? String) ?? baseURL.host ?? "TVBox 源",
+            title: (root["name"] as? String) ?? baseURL.host ?? String(localized: "TVBox 源"),
             siteCount: sites.count,
             sites: sites,
             parseCount: (root["parses"] as? [[String: Any]])?.count ?? 0,
@@ -261,7 +261,7 @@ enum TVBoxAPIClient {
             if !rawURLs.isEmpty {
                 let sourceNames = from.components(separatedBy: "$$$")
                 sources = rawURLs.components(separatedBy: "$$$").enumerated().compactMap { index, raw in
-                    let name = index < sourceNames.count && !sourceNames[index].isEmpty ? sourceNames[index] : "线路 \(index + 1)"
+                    let name = index < sourceNames.count && !sourceNames[index].isEmpty ? sourceNames[index] : String(localized: "线路 \(index + 1)")
                     return makePlaySource(name: name, raw: raw, index: index)
                 }.filter { !$0.episodes.isEmpty }
             }
@@ -282,7 +282,7 @@ enum TVBoxAPIClient {
             let parts = trimmed.components(separatedBy: "$")
             guard let address = parts.last?.trimmingCharacters(in: .whitespacesAndNewlines),
                   ["http", "https"].contains(URL(string: address)?.scheme?.lowercased() ?? "") else { return nil }
-            let episodeName = parts.count > 1 ? parts.dropLast().joined(separator: "$") : "第 \(episodeIndex + 1) 集"
+            let episodeName = parts.count > 1 ? parts.dropLast().joined(separator: "$") : String(localized: "第 \(episodeIndex + 1) 集")
             return TVBoxEpisode(id: "\(index)-\(episodeIndex)-\(address)", name: episodeName, url: address)
         }
         return TVBoxPlaySource(id: "\(index)-\(name)", name: name, episodes: episodes)
@@ -296,7 +296,7 @@ enum TVBoxAPIClient {
         for (index, groups) in flagged.enumerated() {
             let name = decodeEntities(groups[1]).trimmingCharacters(in: .whitespacesAndNewlines)
             let raw = decodeEntities(stripCDATA(groups[2]))
-            let source = makePlaySource(name: name.isEmpty ? "线路 \(index + 1)" : name, raw: raw, index: index)
+            let source = makePlaySource(name: name.isEmpty ? String(localized: "线路 \(index + 1)") : name, raw: raw, index: index)
             if !source.episodes.isEmpty { sources.append(source) }
         }
         if !sources.isEmpty { return sources }
@@ -304,7 +304,7 @@ enum TVBoxAPIClient {
         let bare = regexMatches(pattern: "<dd[^>]*>(.*?)</dd>", in: text)
         for (index, groups) in bare.enumerated() {
             let raw = decodeEntities(stripCDATA(groups[1]))
-            let source = makePlaySource(name: "线路 \(index + 1)", raw: raw, index: index)
+            let source = makePlaySource(name: String(localized: "线路 \(index + 1)"), raw: raw, index: index)
             if !source.episodes.isEmpty { sources.append(source) }
         }
         return sources
@@ -423,7 +423,7 @@ enum TVBoxAPIClient {
         guard !id.isEmpty || !name.isEmpty else { return nil }
         return TVBoxVideo(
             id: id.isEmpty ? name : id,
-            name: name.isEmpty ? "未命名影视" : name,
+            name: name.isEmpty ? String(localized: "未命名影视") : name,
             imageURL: string(record, keys: ["vod_pic", "pic", "cover", "image"]),
             remarks: string(record, keys: ["vod_remarks", "remarks", "note", "state"]),
             content: string(record, keys: ["vod_content", "content", "description", "des"])

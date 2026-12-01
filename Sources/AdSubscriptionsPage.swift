@@ -111,7 +111,7 @@ struct AdSubscriptionsPage: View {
                     newSubscriptionName = ""
                     newSubscriptionURL = ""
                 } else {
-                    subscriptionError = "订阅地址无效，需要 http(s) 链接。"
+                    subscriptionError = String(localized: "订阅地址无效，需要 http(s) 链接。")
                 }
             }
             Button("取消", role: .cancel) {
@@ -139,26 +139,27 @@ struct AdSubscriptionsPage: View {
 
     /// 下载阶段给「取消」，合并阶段给「合并中…」，其余状态都是「更新」。
     private var toolbarTitle: String {
-        guard adStore.isRefreshing else { return "更新" }
-        return adStore.refreshPhase == .merging ? "合并中…" : "取消"
+        guard adStore.isRefreshing else { return String(localized: "更新") }
+        return adStore.refreshPhase == .merging ? String(localized: "合并中…") : String(localized: "取消")
     }
 
     /// 顶部那一行：现在在下载第几个、叫什么，还是已经进到合并 / 编译阶段。
     private var refreshHeadline: String {
         if adRuleEngine.isCompiling, !adStore.isRefreshing {
-            return "正在编译规则，浏览器已经可用"
+            return String(localized: "正在编译规则，浏览器已经可用")
         }
         switch adStore.refreshPhase {
         case .downloading:
             let index = min(adStore.refreshCompleted + 1, max(adStore.refreshTotal, 1))
-            let name = adStore.refreshCurrentName.isEmpty ? "准备中" : adStore.refreshCurrentName
-            return "下载 \(index)/\(max(adStore.refreshTotal, 1))：\(name)"
+            let name = adStore.refreshCurrentName.isEmpty ? String(localized: "准备中") : adStore.refreshCurrentName
+            let total = max(adStore.refreshTotal, 1)
+            return String(localized: "下载 \(index)/\(total)：\(name)")
         case .merging:
-            return "正在合并规则并解析域名…"
+            return String(localized: "正在合并规则并解析域名…")
         case .finished:
-            return "更新完成"
+            return String(localized: "更新完成")
         case .idle:
-            return "正在更新…"
+            return String(localized: "正在更新…")
         }
     }
 }

@@ -14,6 +14,8 @@ enum DownloadFileCategory: String, CaseIterable, Identifiable {
     case other = "其他"
 
     var id: String { rawValue }
+    /// rawValue(식별자)는 그대로 두고 화면 표시용으로만 번역한다.
+    var localizedTitle: String { String(localized: String.LocalizationValue(rawValue)) }
     var symbol: String {
         switch self {
         case .all: return "square.grid.2x2"
@@ -49,6 +51,9 @@ enum DownloadQueueState: String {
     case completed = "已完成"
     case failed = "失败"
     case cancelled = "已取消"
+
+    /// rawValue(식별자)는 그대로 두고 화면 표시용으로만 번역한다.
+    var localizedTitle: String { String(localized: String.LocalizationValue(rawValue)) }
 }
 
 enum DownloadQueueKind {
@@ -66,7 +71,7 @@ enum DownloadQueueKind {
         if case .hls(_, _, let customName, _) = self, let customName, !customName.isEmpty { return customName }
         if case .direct(_, _, _, let customName) = self, let customName, !customName.isEmpty { return customName }
         let name = sourceURL.lastPathComponent
-        return name.isEmpty ? (sourceURL.host ?? "文件下载") : name
+        return name.isEmpty ? (sourceURL.host ?? String(localized: "文件下载")) : name
     }
 }
 
@@ -79,7 +84,7 @@ final class DownloadQueueItem: ObservableObject, Identifiable {
 
     @Published var state: DownloadQueueState = .queued
     @Published var progress = 0.0
-    @Published var status = "等待开始"
+    @Published var status = String(localized: "等待开始")
     @Published var outputURL: URL?
     @Published var errorMessage: String?
     @Published var conversionWarning: String?
@@ -240,7 +245,7 @@ final class DownloadQueueManager: ObservableObject {
     func pause(_ item: DownloadQueueItem) {
         guard item.state == .downloading else { return }
         item.state = .paused
-        item.status = "已暂停"
+        item.status = String(localized: "已暂停")
         if let direct = item.directManager {
             direct.pause()
             activeIDs.remove(item.id)
@@ -255,7 +260,7 @@ final class DownloadQueueManager: ObservableObject {
     func resume(_ item: DownloadQueueItem) {
         guard item.state == .paused else { return }
         item.state = .queued
-        item.status = "等待继续"
+        item.status = String(localized: "等待继续")
         pump()
     }
 
@@ -269,7 +274,7 @@ final class DownloadQueueManager: ObservableObject {
             activeIDs.remove(item.id)
             activeURLs.remove(item.sourceURL.absoluteString)
         }
-        item.status = "已取消"
+        item.status = String(localized: "已取消")
         finishBackgroundTaskIfIdle()
         pump()
     }
@@ -279,7 +284,7 @@ final class DownloadQueueManager: ObservableObject {
         item.errorMessage = nil
         item.progress = 0
         item.state = .queued
-        item.status = "等待重试"
+        item.status = String(localized: "等待重试")
         pump()
     }
 
@@ -320,7 +325,7 @@ final class DownloadQueueManager: ObservableObject {
                     if error is CancellationError || Task.isCancelled {
                         self?.activeIDs.remove(item.id)
                         self?.activeURLs.remove(item.sourceURL.absoluteString)
-                        if item.state == .paused && self?.backgroundExpired != true { item.status = "已暂停" }
+                        if item.state == .paused && self?.backgroundExpired != true { item.status = String(localized: "已暂停") }
                         self?.finishBackgroundTaskIfIdle()
                         self?.pump()
                     } else {
@@ -352,7 +357,7 @@ final class DownloadQueueManager: ObservableObject {
         item.outputURL = output
         item.progress = 1
         item.state = .completed
-        item.status = item.hlsManager?.status ?? "下载完成"
+        item.status = item.hlsManager?.status ?? String(localized: "下载完成")
         onCompleted?(output, item.sourceURL)
         notifyCompletion(item.title)
         finishBackgroundTaskIfIdle()
@@ -365,7 +370,7 @@ final class DownloadQueueManager: ObservableObject {
         if item.state != .paused && item.state != .cancelled {
             item.state = .failed
             item.errorMessage = error.localizedDescription
-            item.status = "下载失败：\(error.localizedDescription)"
+            item.status = String(localized: "下载失败：\(error.localizedDescription)")
         }
         finishBackgroundTaskIfIdle()
         pump()
@@ -410,7 +415,7 @@ final class DownloadQueueManager: ObservableObject {
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
             let content = UNMutableNotificationContent()
-            content.title = "下载完成"
+            content.title = String(localized: "下载完成")
             content.body = title
             let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
             UNUserNotificationCenter.current().add(request)
@@ -450,7 +455,7 @@ struct DownloadQueueRow: View {
                         .multilineTextAlignment(.leading)
 
                     HStack(spacing: 6) {
-                        Text(item.fileCategory.rawValue)
+                        Text(item.fileCategory.localizedTitle)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(item.fileCategory.accent)
                             .padding(.horizontal, 5)
@@ -475,7 +480,7 @@ struct DownloadQueueRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(item.state.rawValue)
+                Text(item.state.localizedTitle)
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(stateColor)
             }

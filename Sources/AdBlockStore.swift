@@ -26,7 +26,7 @@ struct SubscriptionTooLarge: LocalizedError {
     var errorDescription: String? {
         let size = ByteCountFormatter.string(fromByteCount: expected > 0 ? expected : limit, countStyle: .file)
         let cap = ByteCountFormatter.string(fromByteCount: limit, countStyle: .file)
-        return "订阅文件约 \(size)，超过上限 \(cap)"
+        return String(localized: "订阅文件约 \(size)，超过上限 \(cap)")
     }
 }
 
@@ -38,7 +38,7 @@ final class AdBlockStore: ObservableObject {
     @Published private(set) var subscriptions: [AdSubscription] = []
     @Published private(set) var customRules: [String] = []
     @Published private(set) var isRefreshing = false
-    @Published private(set) var status: String = "尚未更新"
+    @Published private(set) var status: String = String(localized: "尚未更新")
 
     /// 更新阶段：下载订阅 → 合并解析 → 交给引擎编译。
     enum RefreshPhase: Equatable {
@@ -86,7 +86,7 @@ final class AdBlockStore: ObservableObject {
         ("cjx", "CJX's Annoyance", "https://raw.githubusercontent.com/cjx82630/cjxlist/master/cjx-annoyance.txt"),
         ("easyprivacy", "EasyList Privacy", "https://easylist-downloads.adblockplus.org/easyprivacy.txt"),
         ("warning-removal", "EasyList Warning Removal", "https://easylist-msie.adblockplus.org/antiadblockfilters.txt"),
-        ("ruadlist", "老毛子", "https://easylist-downloads.adblockplus.org/ruadlist+easylist.txt"),
+        ("ruadlist", String(localized: "老毛子"),"https://easylist-downloads.adblockplus.org/ruadlist+easylist.txt"),
     ]
 
     private init() {
@@ -136,9 +136,9 @@ final class AdBlockStore: ObservableObject {
         mergedText = merged
         syncRuleEngine()
         if !merged.isEmpty {
-            status = "已生效：\(Self.lineCount(merged)) 条规则"
+            status = String(localized: "已生效：\(Self.lineCount(merged)) 条规则")
             UserDefaults.standard.set(
-                "\(subscriptions.filter(\.enabled).count) 个订阅 · 自定义 \(customRules.count) 条",
+                String(localized: "\(subscriptions.filter(\.enabled).count) 个订阅 · 自定义 \(customRules.count) 条"),
                 forKey: summaryKey
             )
         }
@@ -188,10 +188,10 @@ final class AdBlockStore: ObservableObject {
         rulesVersion += 1
         syncRuleEngine()
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastUpdatedKey)
-        status = merged.isEmpty ? "尚无可用规则" : "已生效：\(Self.lineCount(merged)) 条规则"
+        status = merged.isEmpty ? String(localized: "尚无可用规则") : String(localized: "已生效：\(Self.lineCount(merged)) 条规则")
         let enabledCount = subscriptions.filter(\.enabled).count
         UserDefaults.standard.set(
-            merged.isEmpty ? "" : "\(enabledCount) 个订阅 · 自定义 \(customRules.count) 条",
+            merged.isEmpty ? "" : String(localized: "\(enabledCount) 个订阅 · 自定义 \(customRules.count) 条"),
             forKey: summaryKey
         )
     }
@@ -212,7 +212,7 @@ final class AdBlockStore: ObservableObject {
         guard let parsed = URL(string: trimmedURL), ["http", "https"].contains(parsed.scheme?.lowercased() ?? ""), parsed.host != nil else {
             return false
         }
-        let displayName = trimmedName.isEmpty ? (parsed.host ?? "自定义订阅") : trimmedName
+        let displayName = trimmedName.isEmpty ? (parsed.host ?? String(localized: "自定义订阅")) : trimmedName
         let subscription = AdSubscription(
             id: "custom-\(UUID().uuidString.prefix(8))",
             name: displayName,
@@ -254,7 +254,7 @@ final class AdBlockStore: ObservableObject {
         refreshTask?.cancel()
         // 任务句柄清掉，避免下一轮拿到一个已经结束的 Task 反复 cancel。
         refreshTask = nil
-        status = "已取消更新：已下载的订阅已保存，其余保留旧规则"
+        status = String(localized: "已取消更新：已下载的订阅已保存，其余保留旧规则")
         AppDiagnostics.shared.log("ADBLOCK", "用户取消订阅更新（已完成 \(refreshCompleted)/\(refreshTotal)）")
     }
 
@@ -274,7 +274,7 @@ final class AdBlockStore: ObservableObject {
             uniqueKeysWithValues: targets.map { ($0.id, SubscriptionState.waiting) }
         )
         subscriptionStates = initialStates
-        status = "正在更新 0/\(targets.count) 个订阅…"
+        status = String(localized: "正在更新 0/\(targets.count) 个订阅…")
         var succeeded = 0
         var failures: [String] = []
         var cancelled = false
@@ -287,7 +287,7 @@ final class AdBlockStore: ObservableObject {
             refreshCurrentName = subscription.name
             refreshCurrentID = subscription.id
             subscriptionStates[subscription.id] = .downloading(received: 0, expected: 0)
-            status = "正在更新 \(offset + 1)/\(targets.count)：\(subscription.name)"
+            status = String(localized: "正在更新 \(offset + 1)/\(targets.count)：\(subscription.name)")
             do {
                 let (lines, skipped) = try await Self.download(subscription) { [weak self] received, expected in
                     DispatchQueue.main.async {
@@ -332,25 +332,26 @@ final class AdBlockStore: ObservableObject {
             refreshPhase = .idle
             subscriptionStates = [:]
             rebuildMerged()
-            status = "已取消更新：完成 \(refreshCompleted)/\(refreshTotal) 个订阅，其余保留旧规则"
+            status = String(localized: "已取消更新：完成 \(refreshCompleted)/\(refreshTotal) 个订阅，其余保留旧规则")
             isRefreshing = false
             AppDiagnostics.shared.log("ADBLOCK", "订阅更新已取消：完成 \(refreshCompleted)/\(refreshTotal)")
             return
         }
 
         refreshPhase = .merging
-        status = "正在合并规则…"
+        status = String(localized: "正在合并规则…")
         // 让「合并中」这一帧有机会画出来，再进同步的合并计算。
         await Task.yield()
         rebuildMerged()
 
         let elapsed = String(format: "%.1f", Date().timeIntervalSince(startedAt))
         if succeeded == 0 {
-            status = "更新失败：所有订阅均不可用"
+            status = String(localized: "更新失败：所有订阅均不可用")
         } else if failures.isEmpty {
-            status = "更新完成：\(succeeded) 个订阅 · 用时 \(elapsed) 秒"
+            status = String(localized: "更新完成：\(succeeded) 个订阅 · 用时 \(elapsed) 秒")
         } else {
-            status = "更新完成 \(succeeded) 个；失败：\(failures.joined(separator: "、"))（保留旧规则）· 用时 \(elapsed) 秒"
+            let failedNames = failures.joined(separator: ", ")
+            status = String(localized: "更新完成 \(succeeded) 个；失败：\(failedNames)（保留旧规则）· 用时 \(elapsed) 秒")
         }
         refreshPhase = .finished
         // 合并（rebuildMerged）也算在更新过程里：它结束之前不允许再启动一轮。
@@ -498,12 +499,13 @@ final class AdBlockStore: ObservableObject {
     }
 
     func lastUpdatedText(for subscription: AdSubscription) -> String {
-        let count = subscription.ruleCount > 0 ? "\(subscription.ruleCount.formatted()) 条规则" : "尚未下载"
+        let count = subscription.ruleCount > 0 ? String(localized: "\(subscription.ruleCount.formatted()) 条规则") : String(localized: "尚未下载")
         guard let updatedAt = subscription.updatedAt else { return count }
         let relative = RelativeDateTimeFormatter()
-        relative.locale = Locale(identifier: "zh_CN")
+        relative.locale = Locale(identifier: "ko_KR")
         relative.unitsStyle = .full
-        return "\(count) · 上次更新于 \(relative.localizedString(for: updatedAt, relativeTo: Date()))"
+        let relativeText = relative.localizedString(for: updatedAt, relativeTo: Date())
+        return String(localized: "\(count) · 上次更新于 \(relativeText)")
     }
 
     /// 整体进度：已完成订阅数 + 当前订阅已下载的比例，0…1。
@@ -525,17 +527,22 @@ final class AdBlockStore: ObservableObject {
         }
         switch state {
         case .waiting:
-            return "等待中"
+            return String(localized: "等待中")
         case let .downloading(received, expected):
             if expected > 0 {
                 let percent = min(100, Int(Double(received) / Double(expected) * 100))
-                return "下载中 \(percent)%（\(Self.byteText(received)) / \(Self.byteText(expected))）"
+                let percentText = "\(percent)%"
+                let receivedText = Self.byteText(received)
+                let expectedText = Self.byteText(expected)
+                return String(localized: "下载中 \(percentText)（\(receivedText) / \(expectedText)）")
             }
-            return "下载中 \(Self.byteText(received))"
+            let receivedText = Self.byteText(received)
+            return String(localized: "下载中 \(receivedText)")
         case let .done(count):
-            return "完成 · \(count.formatted()) 条"
+            let countText = count.formatted()
+            return String(localized: "完成 · \(countText) 条")
         case .failed:
-            return "失败 · 保留旧规则"
+            return String(localized: "失败 · 保留旧规则")
         }
     }
 

@@ -69,12 +69,12 @@ struct VLCPlayerView: UIViewRepresentable {
             let currentState = player.state
             let message: String?
             switch currentState {
-            case .opening: message = "正在连接视频源…"
-            case .buffering: message = "正在缓冲视频…"
+            case .opening: message = String(localized: "正在连接视频源…")
+            case .buffering: message = String(localized: "正在缓冲视频…")
             case .playing: message = nil
             case .error: message = "播放失败：VLC 无法读取该视频地址。"
             case .ended: message = nil
-            default: message = "正在加载视频源…"
+            default: message = String(localized: "正在加载视频源…")
             }
             DispatchQueue.main.async { self.onStatusChange(message) }
         }
@@ -128,7 +128,7 @@ final class VLCTSRemuxer: NSObject, VLCMediaPlayerDelegate {
             Task { @MainActor in
                 guard let self, !self.finished else { return }
                 self.finish(.failure(NSError(domain: "VLCRemux", code: 3, userInfo: [
-                    NSLocalizedDescriptionKey: "VLC 封装超时：\(Int(timeout)) 秒内没有跑完"
+                    NSLocalizedDescriptionKey: String(localized: "VLC 封装超时：\(Int(timeout)) 秒内没有跑完")
                 ])))
                 self.player.stop()
             }
@@ -157,7 +157,7 @@ final class VLCTSRemuxer: NSObject, VLCMediaPlayerDelegate {
             Task { @MainActor in await self.finishAfterSettle() }
         case .error:
             finish(.failure(NSError(domain: "VLCRemux", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "VLC 播不开这个 TS，sout 封装失败"
+                NSLocalizedDescriptionKey: String(localized: "VLC 播不开这个 TS，sout 封装失败")
             ])))
             player.stop()
         default:
@@ -171,7 +171,7 @@ final class VLCTSRemuxer: NSObject, VLCMediaPlayerDelegate {
     private func finishAfterSettle() async {
         guard let destination else {
             finish(.failure(NSError(domain: "VLCRemux", code: 4, userInfo: [
-                NSLocalizedDescriptionKey: "VLC 封装没有目标路径"
+                NSLocalizedDescriptionKey: String(localized: "VLC 封装没有目标路径")
             ])))
             return
         }
@@ -188,13 +188,13 @@ final class VLCTSRemuxer: NSObject, VLCMediaPlayerDelegate {
         }
         guard lastSize > 0 else {
             finish(.failure(NSError(domain: "VLCRemux", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: "VLC 没有写出有效文件：sout 模块可能没有编进这个 MobileVLCKit"
+                NSLocalizedDescriptionKey: String(localized: "VLC 没有写出有效文件：sout 模块可能没有编进这个 MobileVLCKit")
             ])))
             return
         }
         guard sawMoov else {
             finish(.failure(NSError(domain: "VLCRemux", code: 5, userInfo: [
-                NSLocalizedDescriptionKey: "VLC 写出 \(lastSize) B 但 60 秒内没等到 moov，容器不完整"
+                NSLocalizedDescriptionKey: String(localized: "VLC 写出 \(lastSize) B 但 60 秒内没等到 moov，容器不完整")
             ])))
             return
         }

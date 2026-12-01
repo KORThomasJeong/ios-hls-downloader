@@ -99,7 +99,7 @@ struct HLSPlayerScreen: View {
     private var currentTitle: String { activePlayback?.videoTitle ?? title ?? displayName }
     private var currentSubtitle: String {
         if let activePlayback { return "\(activePlayback.sourceName) · \(activePlayback.episodeName)" }
-        return subtitle ?? (usesVLC ? "VLC 播放" : "正在播放")
+        return subtitle ?? (usesVLC ? String(localized: "VLC 播放") : String(localized: "正在播放"))
     }
     private var canDownloadCurrent: Bool {
         if activePlayback != nil { return Self.isDownloadable(currentURL) }
@@ -113,7 +113,7 @@ struct HLSPlayerScreen: View {
     @State private var timeControlObservation: NSKeyValueObservation?
     @State private var playerItemStatus: AVPlayerItem.Status = .unknown
     @State private var isBuffering = true
-    @State private var vlcStatusMessage: String? = "正在连接视频源…"
+    @State private var vlcStatusMessage: String? = String(localized: "正在连接视频源…")
     @State private var filteredPlaylistURL: URL?
     @State private var filteredPlaylistSourceURL: URL?
     @State private var adFilterFailedSourceURL: URL?
@@ -157,7 +157,7 @@ struct HLSPlayerScreen: View {
     private var displayName: String {
         if let title, !title.isEmpty { return title }
         let name = currentURL.deletingPathExtension().lastPathComponent
-        return name.isEmpty ? "正在播放" : name
+        return name.isEmpty ? String(localized: "正在播放") : name
     }
 
     var body: some View {
@@ -235,7 +235,7 @@ struct HLSPlayerScreen: View {
             } else if !usesVLC, playerErrorMessage == nil && (playerItemStatus != .readyToPlay || isBuffering) {
                 VStack(spacing: 12) {
                     ProgressView().tint(.white).scaleEffect(1.2)
-                    Text(playerItemStatus == .readyToPlay ? "正在缓冲视频…" : "正在加载视频源…")
+                    Text(playerItemStatus == .readyToPlay ? String(localized: "正在缓冲视频…") : String(localized: "正在加载视频源…"))
                         .font(.footnote).foregroundStyle(.white.opacity(0.85))
                 }
                 .padding(18)
@@ -403,7 +403,7 @@ struct HLSPlayerScreen: View {
         }
         .onChange(of: currentURL) { _ in
             playerErrorMessage = nil
-            vlcStatusMessage = "正在连接视频源…"
+            vlcStatusMessage = String(localized: "正在连接视频源…")
             vlcIsPlaying = true
             vlcSeekRequest = nil
             downloadFeedback = nil
@@ -561,7 +561,7 @@ struct HLSPlayerScreen: View {
             UIScreen.main.brightness = next
             gestureHUD = PlayerGestureHUD(
                 symbol: "sun.max.fill",
-                title: "亮度 \(Int((next * 100).rounded()))%",
+                title: String(localized: "亮度 \(Int((next * 100).rounded()))%"),
                 detail: nil,
                 progress: Double(next)
             )
@@ -570,7 +570,7 @@ struct HLSPlayerScreen: View {
             applySystemVolume(next)
             gestureHUD = PlayerGestureHUD(
                 symbol: next <= 0.001 ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                title: "音量 \(Int((next * 100).rounded()))%",
+                title: String(localized: "音量 \(Int((next * 100).rounded()))%"),
                 detail: nil,
                 progress: Double(next)
             )
@@ -827,7 +827,7 @@ struct HLSPlayerScreen: View {
             enqueueTVBoxDownload(activePlayback.url.absoluteString, fileName: "\(activePlayback.videoTitle)_\(activePlayback.episodeName)")
         } else {
             onDownload?()
-            downloadFeedback = "已加入下载队列"
+            downloadFeedback = String(localized: "已加入下载队列")
         }
     }
 
@@ -840,7 +840,7 @@ struct HLSPlayerScreen: View {
         } else {
             queue.enqueueDirect(target, fileName: fileName)
         }
-        downloadFeedback = "已加入下载队列"
+        downloadFeedback = String(localized: "已加入下载队列")
     }
 
     private static func isDownloadable(_ url: URL) -> Bool {
@@ -979,7 +979,7 @@ struct HLSPlayerScreen: View {
                     configureAVPlayer()
                     return
                 } else if observed.status == .failed {
-                    playerErrorMessage = observed.error?.localizedDescription ?? "视频资源加载失败，请检查链接、Cookie 或 Referer。"
+                    playerErrorMessage = observed.error?.localizedDescription ?? String(localized: "视频资源加载失败，请检查链接、Cookie 或 Referer。")
                 } else if observed.status == .readyToPlay,
                           resumePositionState > 0,
                           resumeAppliedURL != currentURL.absoluteString {
@@ -1134,15 +1134,15 @@ struct HLSPlayerScreen: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 10)
                 .padding(.bottom, 4)
-            popupRow("竖屏", "iphone", checked: orientationMode == .portrait) {
+            popupRow(String(localized: "竖屏"),"iphone", checked: orientationMode == .portrait) {
                 setOrientation(.portrait)
                 closePanels()
             }
-            popupRow("横屏", "iphone.landscape", checked: orientationMode == .landscape) {
+            popupRow(String(localized: "横屏"),"iphone.landscape", checked: orientationMode == .landscape) {
                 setOrientation(.landscape)
                 closePanels()
             }
-            popupRow("跟随系统旋转", "arrow.triangle.2.circlepath", checked: orientationMode == .automatic) {
+            popupRow(String(localized: "跟随系统旋转"),"arrow.triangle.2.circlepath", checked: orientationMode == .automatic) {
                 setOrientation(.automatic)
                 closePanels()
             }
@@ -1156,7 +1156,7 @@ struct HLSPlayerScreen: View {
     private var morePanelContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             if activePlayback != nil {
-                popupRow("选集与线路", "list.bullet") {
+                popupRow(String(localized: "选集与线路"),"list.bullet") {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         showingMorePanel = false
                         showingEpisodePicker = true
@@ -1164,13 +1164,13 @@ struct HLSPlayerScreen: View {
                 }
             }
             if canDownloadCurrent {
-                popupRow("下载当前视频", "arrow.down.to.line") {
+                popupRow(String(localized: "下载当前视频"),"arrow.down.to.line") {
                     downloadCurrent()
                     closePanels()
                 }
             }
             if !usesVLC {
-                popupRow("播放速度 · \(rateText(playbackRate))", "speedometer") {
+                popupRow(String(localized: "播放速度 · \(rateText(playbackRate))"),"speedometer") {
                     withAnimation(.easeInOut(duration: 0.18)) { showRateOptions.toggle() }
                 }
                 if showRateOptions {
@@ -1198,11 +1198,11 @@ struct HLSPlayerScreen: View {
                 }
             }
             Divider().overlay(Color.white.opacity(0.12))
-            popupToggle("播放时跳过广告片段", isOn: $stripMarkedAds)
-            popupToggle("下载时跳过广告分片", isOn: $stripAdsOnDownload)
-            popupToggle("下载后删除源 TS（转 MP4 成功时）", isOn: $deleteSourceAfterDownload)
+            popupToggle(String(localized: "播放时跳过广告片段"),isOn: $stripMarkedAds)
+            popupToggle(String(localized: "下载时跳过广告分片"),isOn: $stripAdsOnDownload)
+            popupToggle(String(localized: "下载后删除源 TS（转 MP4 成功时）"),isOn: $deleteSourceAfterDownload)
             Divider().overlay(Color.white.opacity(0.12))
-            popupRow(fillScreen ? "还原画面" : "填充画面",
+            popupRow(fillScreen ? String(localized: "还原画面") : String(localized: "填充画面"),
                      fillScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
                 withAnimation(.easeInOut(duration: 0.2)) { fillScreen.toggle() }
             }
