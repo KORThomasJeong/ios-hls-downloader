@@ -13,9 +13,11 @@ enum HLSDownloadError: LocalizedError {
     case invalidKey
     case invalidRange
     case emptyDownload
+    case alreadyDownloading
 
     var errorDescription: String? {
         switch self {
+        case .alreadyDownloading: return String(localized: "이미 다운로드가 진행 중입니다")
         case .invalidResponse: return String(localized: "服务器返回了无效响应")
         case .httpStatus(let code): return String(localized: "HTTP 请求失败：\(code)")
         case .unsupportedPlaylist: return String(localized: "暂不支持该播放列表格式或加密方式")
@@ -25,6 +27,21 @@ enum HLSDownloadError: LocalizedError {
         case .invalidRange: return String(localized: "服务器未能提供请求的字节范围")
         case .emptyDownload: return String(localized: "下载结果为空")
         }
+    }
+}
+
+/// 다운로드 요청에 공통으로 붙이는 헤더 값. 액터 격리가 없는 곳(직접 파일 다운로드)에서도 쓰므로 클래스 밖에 둔다.
+enum HLSRequestDefaults {
+    /// 웹뷰(모바일 Safari)와 같은 계열로 보이게 하는 고정 User-Agent.
+    static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
+
+    /// 페이지 주소에서 Origin 헤더 값(scheme://host[:port])을 만든다. http/https가 아니면 nil.
+    static func origin(of url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty else { return nil }
+        var origin = scheme + "://" + host
+        if let port = url.port { origin += ":" + String(port) }
+        return origin
     }
 }
 
@@ -41,24 +58,38 @@ final class HLSDownloadManager: ObservableObject {
     /// 本次下载保留分片的时长总和；广告被摘掉后 MP4 容器时长会虚长，用它来判定封装是否完整。
     private var expectedContentSeconds: Double?
 
-    func inspectPlaylist(_ url: URL, cookies: [HTTPCookie] = []) async throws -> HLSInspection {
+    /// 마스터 재생목록을 읽다가 "오디오가 별도 트랙"으로 확인된 화질 재생목록 주소.
+    /// 화질을 골라 그 주소만 대기열에 넣어도 다운로드 시작 때 경고할 수 있게 앱 실행 동안 기억한다.
+    private static var separateAudioPlaylistURLs = Set<String>()
+    /// 오래된 작업 폴더 정리. 앱 실행당 한 번만 돌리고, 모든 다운로드가 끝나기를 기다린 뒤 시작한다.
+    private static var stalePurgeTask: Task<Void, Never>?
+
+    private static func rememberSeparateAudio(in playlist: HLSPlaylist) {
+        for variant in playlist.variants where variant.hasSeparateAudio {
+            separateAudioPlaylistURLs.insert(variant.url.absoluteString)
+        }
+    }
+
+    func inspectPlaylist(_ url: URL, cookies: [HTTPCookie] = [], referer: URL? = nil) async throws -> HLSInspection {
         status = String(localized: "解析播放列表…")
-        let fetched = try await fetchText(url, cookies: cookies)
+        let fetched = try await fetchText(url, cookies: cookies, referer: referer)
         let parsed = try HLSParser.parse(fetched.text, baseURL: fetched.finalURL)
+        Self.rememberSeparateAudio(in: parsed)
         return HLSInspection(
             variants: parsed.variants,
             segmentCount: parsed.segments.count,
             duration: parsed.segments.reduce(0) { $0 + $1.duration },
-            isEndList: parsed.variants.isEmpty ? parsed.isEndList : true
+            isEndList: parsed.variants.isEmpty ? parsed.isEndList : true,
+            hasSeparateAudio: parsed.variants.contains { $0.hasSeparateAudio }
         )
     }
 
-    func variants(for url: URL, cookies: [HTTPCookie] = []) async throws -> [HLSVariant] {
-        try await inspectPlaylist(url, cookies: cookies).variants
+    func variants(for url: URL, cookies: [HTTPCookie] = [], referer: URL? = nil) async throws -> [HLSVariant] {
+        try await inspectPlaylist(url, cookies: cookies, referer: referer).variants
     }
 
-    func start(url: URL, cookies: [HTTPCookie] = [], fileName: String? = nil, stripMarkedAds: Bool = true) async throws -> URL {
-        guard !isDownloading else { throw HLSDownloadError.unsupportedPlaylist }
+    func start(url: URL, cookies: [HTTPCookie] = [], fileName: String? = nil, stripMarkedAds: Bool = true, referer: URL? = nil) async throws -> URL {
+        guard !isDownloading else { throw HLSDownloadError.alreadyDownloading }
         isDownloading = true
         progress = 0
         outputURL = nil
@@ -67,16 +98,29 @@ final class HLSDownloadManager: ObservableObject {
         status = String(localized: "读取播放列表…")
         defer { isDownloading = false }
 
+        // 실패·취소로 남은 작업 폴더 중 3일 넘게 손대지 않은 것을 지운다(이어받기용이라 즉시 지우지는 않는다).
+        if Self.stalePurgeTask == nil {
+            Self.stalePurgeTask = Task.detached(priority: .utility) {
+                HLSDownloadManager.purgeStaleTaskDirectories()
+            }
+        }
+        if let purge = Self.stalePurgeTask {
+            await purge.value
+        }
+
         var playlistURL = url
         var playlist: HLSPlaylist?
+        var separateAudio = Self.separateAudioPlaylistURLs.contains(url.absoluteString)
         for _ in 0..<4 {
-            let fetched = try await fetchText(playlistURL, cookies: cookies)
+            let fetched = try await fetchText(playlistURL, cookies: cookies, referer: referer)
             let parsed = try HLSParser.parse(fetched.text, baseURL: fetched.finalURL)
+            Self.rememberSeparateAudio(in: parsed)
             if parsed.variants.isEmpty {
                 playlist = parsed
                 break
             }
             guard let best = parsed.variants.first else { throw HLSDownloadError.unsupportedPlaylist }
+            if best.hasSeparateAudio { separateAudio = true }
             playlistURL = best.url
             status = String(localized: "选择清晰度：\(best.resolution ?? String(localized: "自动"))")
         }
@@ -87,6 +131,38 @@ final class HLSDownloadManager: ObservableObject {
         let markedAdCount = mediaPlaylist.segments.filter(\.isAd).count
         let downloadSegments = mediaPlaylist.segments.filter { !stripMarkedAds || !$0.isAd }
         guard !downloadSegments.isEmpty else { throw HLSDownloadError.emptyDownload }
+
+        // 지원하지 않는 암호화는 조각을 다 받은 뒤가 아니라 여기서 바로 걸러낸다.
+        // (아래 조립 단계의 검사와 같은 조건이다.)
+        var checkedMap: HLSMap?
+        for segment in downloadSegments {
+            if let map = segment.map, map != checkedMap {
+                if let key = segment.key {
+                    guard key.method == "AES-128", key.keyFormat == "identity", key.iv != nil else {
+                        throw HLSDownloadError.unsupportedEncryption
+                    }
+                }
+                checkedMap = map
+            }
+            if let key = segment.key {
+                guard key.method == "AES-128", key.keyFormat == "identity", key.url != nil else {
+                    throw HLSDownloadError.unsupportedEncryption
+                }
+            }
+        }
+
+        if mediaPlaylist.adDetectionSuppressed {
+            await AppDiagnostics.shared.log("HLSAds", "광고로 판정된 조각이 전체의 30%를 넘어 오판으로 보고 광고 제거를 적용하지 않음")
+        }
+        // 오디오가 별도 재생목록에만 있으면 영상만 받게 된다. 조용히 무음 파일을 만들지 않도록 경고를 남긴다.
+        let audioWarning: String? = separateAudio
+            ? String(localized: "이 영상은 오디오가 별도 트랙이라 소리 없이 저장될 수 있습니다")
+            : nil
+        if let audioWarning {
+            conversionWarning = audioWarning
+            await AppDiagnostics.shared.log("HLSAudio", "별도 오디오 트랙 감지: \(audioWarning)")
+        }
+
         if stripMarkedAds && markedAdCount > 0 {
             status = String(localized: "已识别 \(markedAdCount) 个广告分片，正在跳过…")
         }
@@ -167,7 +243,7 @@ final class HLSDownloadManager: ObservableObject {
                 let segment = downloadSegments[index]
                 group.addTask {
                     try await self.downloadSegmentToCache(
-                        segment, index: index, directory: taskDirectory, cookies: cookies
+                        segment, index: index, directory: taskDirectory, cookies: cookies, referer: referer
                     )
                 }
                 nextIndex += 1
@@ -197,14 +273,14 @@ final class HLSDownloadManager: ObservableObject {
         for (index, segment) in downloadSegments.enumerated() {
             try Task.checkCancellation()
             if let map = segment.map, map != lastMap {
-                let mapTemp = try await fetchTemporaryFile(map.url, range: map.byteRange, cookies: cookies)
+                let mapTemp = try await fetchTemporaryFile(map.url, range: map.byteRange, cookies: cookies, referer: referer)
                 defer { try? FileManager.default.removeItem(at: mapTemp.fileURL) }
                 var mapKeyData: Data?
                 if let key = segment.key {
                     guard key.method == "AES-128", key.keyFormat == "identity", key.iv != nil else {
                         throw HLSDownloadError.unsupportedEncryption
                     }
-                    mapKeyData = try await fetchKey(key, cookies: cookies)
+                    mapKeyData = try await fetchKey(key, cookies: cookies, referer: referer)
                 }
                 let mapIV = segment.key?.iv
                 try await Task.detached(priority: .utility) {
@@ -228,13 +304,11 @@ final class HLSDownloadManager: ObservableObject {
                 guard key.method == "AES-128", key.keyFormat == "identity", key.url != nil else {
                     throw HLSDownloadError.unsupportedEncryption
                 }
-                segmentKeyData = try await fetchKey(key, cookies: cookies)
+                segmentKeyData = try await fetchKey(key, cookies: cookies, referer: referer)
                 segmentIV = key.iv ?? Self.sequenceIV(segment.sequence)
             }
-            // 时间线已经被拉直，就不再把断点交给分段转封装，省一次全片重写。
-            if !hasMap, index > 0, segment.startsDiscontinuity, timelineShaper.shiftedSegments == 0 {
-                discontinuityOffsets.append(output.offsetInFile)
-            }
+            // 이 조각을 쓰기 직전의 파일 위치. 분할 여부는 아래에서 이 조각의 타임라인 보정이 끝난 뒤에 판단한다.
+            let segmentStartOffset = output.offsetInFile
             try await Task.detached(priority: .utility) {
                 // 先拿到「落盘前的明文」，逐片检查内容，再一次性写出去：
                 // 被拦截/签名过期时服务器常回 200 + 空内容或网页，这种片子拼进 TS
@@ -254,6 +328,11 @@ final class HLSDownloadManager: ObservableObject {
                 }
                 try output.write(contentsOf: payload)
             }.value
+            // 时间线已经被拉直，就不再把断点交给分段转封装，省一次全片重写。
+            // (이 검사는 예전에 보정보다 먼저 실행되어, 이 조각 자체가 보정된 경우를 놓치고 항상 분할 경로로 갔다.)
+            if !hasMap, index > 0, segment.startsDiscontinuity, timelineShaper.shiftedSegments == 0 {
+                discontinuityOffsets.append(segmentStartOffset)
+            }
             progress = 0.75 + Double(index + 1) / Double(total) * 0.25
         }
 
@@ -291,7 +370,12 @@ final class HLSDownloadManager: ObservableObject {
                 // 取消（后台时间到期、用户暂停）不是“转换失败”，往上抛让队列按暂停处理，
                 // 否则用户看到的是一句假的“转换失败、已保留 TS”。
                 if error is CancellationError || Task.isCancelled { throw CancellationError() }
-                conversionWarning = String(localized: "MP4 完整性验证/转换失败，已保留原始 TS 文件：\(Self.detail(of: error))")
+                let failureWarning = String(localized: "MP4 完整性验证/转换失败，已保留原始 TS 文件：\(Self.detail(of: error))")
+                if let audioWarning {
+                    conversionWarning = audioWarning + "\n" + failureWarning
+                } else {
+                    conversionWarning = failureWarning
+                }
             }
         }
         outputURL = finalURL
@@ -339,6 +423,27 @@ final class HLSDownloadManager: ObservableObject {
         }
     }
 
+    /// Application Support/HLSDownloadTasks 아래에서 마지막 수정이 `maxAge`(기본 3일)보다 오래된 작업 폴더를 지운다.
+    /// 실패·취소한 다운로드의 조각이 이어받기용으로 남는데, 다시 시도하지 않으면 영영 디스크를 차지하기 때문이다.
+    nonisolated static func purgeStaleTaskDirectories(olderThan maxAge: TimeInterval = 3 * 24 * 60 * 60) {
+        let fileManager = FileManager.default
+        guard let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let root = support.appendingPathComponent("HLSDownloadTasks", isDirectory: true)
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey],
+            options: []
+        ) else { return }
+        let cutoff = Date().addingTimeInterval(-maxAge)
+        for entry in entries {
+            guard let values = try? entry.resourceValues(forKeys: [.contentModificationDateKey, .isDirectoryKey]),
+                  values.isDirectory == true,
+                  let modified = values.contentModificationDate,
+                  modified < cutoff else { continue }
+            try? fileManager.removeItem(at: entry)
+        }
+    }
+
     private static func safeFileName(_ value: String) -> String {
         let forbidden = CharacterSet(charactersIn: "/\\\\:?%*|\"<>")
             .union(.controlCharacters)
@@ -365,7 +470,7 @@ final class HLSDownloadManager: ObservableObject {
     }
 
     private func downloadSegmentToCache(
-        _ segment: HLSSegment, index: Int, directory: URL, cookies: [HTTPCookie]
+        _ segment: HLSSegment, index: Int, directory: URL, cookies: [HTTPCookie], referer: URL? = nil
     ) async throws -> (Int, Int) {
         let destination = cachedSegmentURL(index: index, directory: directory)
         let statusFile = cachedStatusURL(index: index, directory: directory)
@@ -390,7 +495,7 @@ final class HLSDownloadManager: ObservableObject {
         for attempt in 1...3 {
             try Task.checkCancellation()
             do {
-                let temp = try await fetchTemporaryFile(segment.url, range: segment.byteRange, cookies: cookies)
+                let temp = try await fetchTemporaryFile(segment.url, range: segment.byteRange, cookies: cookies, referer: referer)
                 try? FileManager.default.removeItem(at: destination)
                 try FileManager.default.moveItem(at: temp.fileURL, to: destination)
                 try String(temp.statusCode).write(to: statusFile, atomically: true, encoding: .utf8)
@@ -428,7 +533,10 @@ final class HLSDownloadManager: ObservableObject {
             try FileManager.default.createDirectory(at: temporaryDirectory, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: temporaryDirectory) }
 
-            let chunks = try Self.splitTransportStream(sourceURL, boundaries: boundaries, into: temporaryDirectory)
+            // TS 전체를 복사하는 무거운 작업이라 메인 액터 밖에서 돌린다.
+            let chunks = try await Task.detached(priority: .utility) {
+                try Self.splitTransportStream(sourceURL, boundaries: boundaries, into: temporaryDirectory)
+            }.value
             var chunkMP4s: [URL] = []
             for (index, chunk) in chunks.enumerated() {
                 try Task.checkCancellation()
@@ -457,7 +565,10 @@ final class HLSDownloadManager: ObservableObject {
                 let transcodeError = error
                 try? FileManager.default.removeItem(at: destination)
                 let summary = await Self.describeSource(sourceURL)
-                let audit = Self.auditTransportStream(sourceURL)
+                // 진단용으로 파일 앞부분(최대 2MB)을 읽는다. 메인 액터 밖에서 돌린다.
+                let audit = await Task.detached(priority: .utility) {
+                    Self.auditTransportStream(sourceURL)
+                }.value
                 throw NSError(domain: "HLSRemuxFallback", code: 1, userInfo: [
                     NSLocalizedDescriptionKey: String(localized: "AVFoundation 无损 MP4 封装失败：\(Self.detail(of: remuxError))；AVFoundation 转码也失败：\(Self.detail(of: transcodeError))。源流：\(summary)。文件：\(audit)。原始 TS 已保留。")
                 ])
@@ -483,6 +594,8 @@ final class HLSDownloadManager: ObservableObject {
             // 换成 VLC 自己的 demuxer/muxer 封装——同一个文件 VLC 能播就能封。
             let staged = FileManager.default.temporaryDirectory
                 .appendingPathComponent("VLCRemux-\(UUID().uuidString).mp4")
+            // 취소로 빠져나갈 때도 임시 파일이 남지 않게 한다(성공 시에는 이미 옮겨져서 지울 것이 없다).
+            defer { try? FileManager.default.removeItem(at: staged) }
             let vlcRemuxer = VLCTSRemuxer()
             do {
                 _ = try await vlcRemuxer.remux(source: urlAsset.url, destination: staged, timeout: 1800)
@@ -506,7 +619,11 @@ final class HLSDownloadManager: ObservableObject {
             } catch {
                 if error is CancellationError || Task.isCancelled { throw CancellationError() }
                 errors.append(String(localized: "VLC 直封: \(Self.detail(of: error))"))
-                errors.append(String(localized: "VLC 产物: \(Self.auditMP4(staged))"))
+                // 진단용으로 파일 끝부분(최대 8MB)을 읽는다. 메인 액터 밖에서 돌린다.
+                let stagedAudit = await Task.detached(priority: .utility) {
+                    Self.auditMP4(staged)
+                }.value
+                errors.append(String(localized: "VLC 产物: \(stagedAudit)"))
                 try? FileManager.default.removeItem(at: staged)
             }
         }
@@ -969,7 +1086,7 @@ final class HLSDownloadManager: ObservableObject {
         return destination
     }
 
-    private static func splitTransportStream(_ sourceURL: URL, boundaries: [UInt64], into directory: URL) throws -> [URL] {
+    nonisolated private static func splitTransportStream(_ sourceURL: URL, boundaries: [UInt64], into directory: URL) throws -> [URL] {
         let size = (try FileManager.default.attributesOfItem(atPath: sourceURL.path)[.size] as? NSNumber)?.uint64Value ?? 0
         let validBoundaries = boundaries.filter { $0 > 0 && $0 < size }
         let offsets = [UInt64(0)] + validBoundaries + [size]
@@ -1168,10 +1285,10 @@ final class HLSDownloadManager: ObservableObject {
         }.value
     }
 
-    private func fetchText(_ url: URL, cookies: [HTTPCookie]) async throws -> (text: String, finalURL: URL) {
+    private func fetchText(_ url: URL, cookies: [HTTPCookie], referer: URL? = nil) async throws -> (text: String, finalURL: URL) {
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
-        applyCookies(cookies, for: url, to: &request)
+        applyRequestHeaders(cookies: cookies, referer: referer, for: url, to: &request)
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw HLSDownloadError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else { throw HLSDownloadError.httpStatus(http.statusCode) }
@@ -1179,12 +1296,12 @@ final class HLSDownloadManager: ObservableObject {
         return (text, http.url ?? url)
     }
 
-    private func fetchKey(_ key: HLSKey, cookies: [HTTPCookie]) async throws -> Data {
+    private func fetchKey(_ key: HLSKey, cookies: [HTTPCookie], referer: URL? = nil) async throws -> Data {
         guard let url = key.url else { throw HLSDownloadError.unsupportedEncryption }
         if let cached = keyCache[url] { return cached }
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
-        applyCookies(cookies, for: url, to: &request)
+        applyRequestHeaders(cookies: cookies, referer: referer, for: url, to: &request)
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw HLSDownloadError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else { throw HLSDownloadError.httpStatus(http.statusCode) }
@@ -1193,10 +1310,10 @@ final class HLSDownloadManager: ObservableObject {
         return data
     }
 
-    private func fetchTemporaryFile(_ url: URL, range: HLSByteRange?, cookies: [HTTPCookie]) async throws -> (fileURL: URL, statusCode: Int) {
+    private func fetchTemporaryFile(_ url: URL, range: HLSByteRange?, cookies: [HTTPCookie], referer: URL? = nil) async throws -> (fileURL: URL, statusCode: Int) {
         var request = URLRequest(url: url)
         request.timeoutInterval = 120
-        applyCookies(cookies, for: url, to: &request)
+        applyRequestHeaders(cookies: cookies, referer: referer, for: url, to: &request)
         if let range {
             request.setValue("bytes=\(range.offset)-\(range.offset + range.length - 1)", forHTTPHeaderField: "Range")
         }
@@ -1256,6 +1373,17 @@ final class HLSDownloadManager: ObservableObject {
         return try Data(contentsOf: item.fileURL, options: [.mappedIfSafe])
     }
 
+
+    /// 재생목록·키·map·조각 요청에 공통으로 붙이는 헤더: Cookie, 모바일 Safari User-Agent,
+    /// 그리고 감지된 페이지 주소가 있으면 Referer와 그 origin의 Origin.
+    private func applyRequestHeaders(cookies: [HTTPCookie], referer: URL?, for url: URL, to request: inout URLRequest) {
+        applyCookies(cookies, for: url, to: &request)
+        request.setValue(HLSRequestDefaults.userAgent, forHTTPHeaderField: "User-Agent")
+        if let referer, let origin = HLSRequestDefaults.origin(of: referer) {
+            request.setValue(referer.absoluteString, forHTTPHeaderField: "Referer")
+            request.setValue(origin, forHTTPHeaderField: "Origin")
+        }
+    }
 
     private func applyCookies(_ cookies: [HTTPCookie], for url: URL, to request: inout URLRequest) {
         guard let host = url.host?.lowercased() else { return }

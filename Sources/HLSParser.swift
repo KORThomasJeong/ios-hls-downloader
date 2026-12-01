@@ -3,11 +3,13 @@ import Foundation
 enum HLSParserError: LocalizedError {
     case invalidURL
     case emptyPlaylist
+    case invalidIV
 
     var errorDescription: String? {
         switch self {
         case .invalidURL: return String(localized: "播放列表包含无效的媒体地址")
         case .emptyPlaylist: return String(localized: "播放列表为空或没有可下载的分片")
+        case .invalidIV: return String(localized: "재생목록의 암호화 IV 값을 해석할 수 없습니다")
         }
     }
 }
@@ -32,6 +34,13 @@ enum HLSParser {
         var pendingDiscontinuity = false
         var isAdBreak = false
         var adBreakRemaining: Double?
+        // 현재 광고 구간에서 이미 광고로 표시한 조각 수. 길이가 없는 구간을 다음 DISCONTINUITY에서 끝낼 때 쓴다.
+        var adBreakSegmentCount = 0
+        // 화질(variants)과 같은 순서로 쌓는 AUDIO 그룹 이름.
+        var variantAudioGroups: [String?] = []
+        // URI가 있는(= 별도 재생목록인) 오디오 그룹 / URI 없는(= 영상에 섞여 있는) 항목이 있는 그룹.
+        var audioGroupsWithURI = Set<String>()
+        var audioGroupsMuxed = Set<String>()
 
         for line in lines where !line.isEmpty {
             if line.hasPrefix("#EXT-X-MEDIA-SEQUENCE:") {
@@ -40,10 +49,16 @@ enum HLSParser {
             } else if line.hasPrefix("#EXT-X-STREAM-INF:") {
                 pendingVariant = attributes(String(line.dropFirst("#EXT-X-STREAM-INF:".count)))
             } else if line.hasPrefix("#EXT-X-I-FRAME-STREAM-INF:") {
-                let attrs = attributes(String(line.dropFirst("#EXT-X-I-FRAME-STREAM-INF:".count)))
-                if let rawURL = attrs["URI"], let variantURL = URL(string: rawURL, relativeTo: baseURL)?.absoluteURL {
-                    let bandwidth = Int(attrs["AVERAGE-BANDWIDTH"] ?? attrs["BANDWIDTH"] ?? "0") ?? 0
-                    variants.append(HLSVariant(url: variantURL, bandwidth: bandwidth, resolution: attrs["RESOLUTION"]))
+                // 탐색용 I-프레임 전용 재생목록이다. 일반 화질이 아니므로 화질 목록에 넣지 않는다.
+                continue
+            } else if line.hasPrefix("#EXT-X-MEDIA:") {
+                let attrs = attributes(String(line.dropFirst("#EXT-X-MEDIA:".count)))
+                if (attrs["TYPE"] ?? "").uppercased() == "AUDIO", let group = attrs["GROUP-ID"] {
+                    if let uri = attrs["URI"], !uri.isEmpty {
+                        audioGroupsWithURI.insert(group)
+                    } else {
+                        audioGroupsMuxed.insert(group)
+                    }
                 }
             } else if line.hasPrefix("#EXTINF:") {
                 let raw = String(line.dropFirst("#EXTINF:".count)).components(separatedBy: ",").first ?? "0"
@@ -58,7 +73,13 @@ enum HLSParser {
                 } else {
                     let keyURL = attrs["URI"].flatMap { URL(string: $0, relativeTo: baseURL)?.absoluteURL }
                     let keyFormat = attrs["KEYFORMAT"] ?? "identity"
-                    currentKey = HLSKey(method: method, url: keyURL, iv: attrs["IV"].flatMap(parseIV), keyFormat: keyFormat)
+                    var keyIV: Data?
+                    if let rawIV = attrs["IV"] {
+                        // IV가 적혀 있는데 해석하지 못하면 순번 IV로 조용히 바꾸지 않고 오류로 처리한다.
+                        guard let parsedIV = parseIV(rawIV) else { throw HLSParserError.invalidIV }
+                        keyIV = parsedIV
+                    }
+                    currentKey = HLSKey(method: method, url: keyURL, iv: keyIV, keyFormat: keyFormat)
                 }
             } else if line.hasPrefix("#EXT-X-MAP:") {
                 let attrs = attributes(String(line.dropFirst("#EXT-X-MAP:".count)))
@@ -67,23 +88,42 @@ enum HLSParser {
                 }
                 let range = attrs["BYTERANGE"].flatMap { parseRange($0, uri: mapURL.absoluteString, ends: &rangeEnds) }
                 currentMap = HLSMap(url: mapURL, byteRange: range)
+            } else if line.hasPrefix("#EXT-X-CUE-OUT-CONT") {
+                // 광고 구간이 계속된다는 표시. 이미 구간 안이면 남은 길이를 건드리지 않는다.
+                if !isAdBreak {
+                    isAdBreak = true
+                    adBreakRemaining = nil
+                    adBreakSegmentCount = 0
+                }
             } else if line.hasPrefix("#EXT-X-CUE-OUT") || line.hasPrefix("#EXT-X-SCTE35-OUT:") {
                 isAdBreak = true
-                let raw = line.split(separator: ":", maxSplits: 1).last.map(String.init) ?? ""
-                let durationToken = raw.split(separator: ",").first.map(String.init) ?? ""
-                adBreakRemaining = Double(durationToken)
+                adBreakSegmentCount = 0
+                adBreakRemaining = cueOutDuration(line)
             } else if line.hasPrefix("#EXT-X-CUE-IN") || line.hasPrefix("#EXT-X-SCTE35-IN:") {
                 isAdBreak = false
                 adBreakRemaining = nil
             } else if line.hasPrefix("#EXT-X-DATERANGE:") {
+                // 확실한 신호만 광고로 본다: SCTE35-OUT 속성, 또는 CLASS가 알려진 광고용 값과 정확히 같을 때.
+                // "ad"가 들어간 단어 전부를 잡는 부분 문자열 일치는 쓰지 않는다.
                 let attrs = attributes(String(line.dropFirst("#EXT-X-DATERANGE:".count)))
-                let marker = ((attrs["CLASS"] ?? "") + " " + (attrs["SCTE35-OUT"] ?? "")).lowercased()
-                if marker.contains("ad") || marker.contains("interstitial") || marker.contains("splice") || attrs["SCTE35-OUT"] != nil {
+                let rangeClass = (attrs["CLASS"] ?? "").lowercased()
+                // X-ASSET-URI/X-ASSET-LIST가 있는 인터스티셜은 광고가 별도 자산이라 이 재생목록의 조각은 본편이다.
+                let isInlineInterstitial = knownAdDateRangeClasses.contains(rangeClass)
+                    && attrs["X-ASSET-URI"] == nil && attrs["X-ASSET-LIST"] == nil
+                if attrs["SCTE35-OUT"] != nil || isInlineInterstitial {
                     isAdBreak = true
-                    adBreakRemaining = Double(attrs["DURATION"] ?? "")
+                    adBreakSegmentCount = 0
+                    adBreakRemaining = positiveDuration(attrs["DURATION"] ?? attrs["PLANNED-DURATION"])
+                } else if attrs["SCTE35-IN"] != nil {
+                    isAdBreak = false
+                    adBreakRemaining = nil
                 }
             } else if line == "#EXT-X-DISCONTINUITY" {
                 pendingDiscontinuity = true
+                // 길이를 모르는 광고 구간은 (조각을 하나 이상 지난 뒤) 다음 불연속 지점에서 끝낸다.
+                if isAdBreak, adBreakRemaining == nil, adBreakSegmentCount > 0 {
+                    isAdBreak = false
+                }
             } else if line == "#EXT-X-ENDLIST" {
                 isEndList = true
             } else if !line.hasPrefix("#") {
@@ -97,6 +137,7 @@ enum HLSParser {
                         bandwidth: bandwidth,
                         resolution: attrs["RESOLUTION"]
                     ))
+                    variantAudioGroups.append(attrs["AUDIO"])
                     pendingVariant = nil
                     continue
                 }
@@ -113,6 +154,7 @@ enum HLSParser {
                     startsDiscontinuity: pendingDiscontinuity,
                     isAd: isAdBreak
                 ))
+                if isAdBreak { adBreakSegmentCount += 1 }
                 if let remaining = adBreakRemaining {
                     let nextRemaining = max(0, remaining - pendingDuration)
                     adBreakRemaining = nextRemaining
@@ -126,21 +168,90 @@ enum HLSParser {
         }
 
         if !variants.isEmpty {
-            return HLSPlaylist(variants: variants.sorted { $0.bandwidth > $1.bandwidth }, segments: [], mediaSequence: mediaSequence, isEndList: isEndList)
+            // EXT-X-MEDIA는 STREAM-INF 뒤에 올 수도 있어서, 별도 오디오 여부는 다 읽은 뒤에 판정한다.
+            var resolvedVariants = variants
+            for index in resolvedVariants.indices where index < variantAudioGroups.count {
+                if let group = variantAudioGroups[index],
+                   audioGroupsWithURI.contains(group), !audioGroupsMuxed.contains(group) {
+                    resolvedVariants[index].hasSeparateAudio = true
+                }
+            }
+            return HLSPlaylist(variants: resolvedVariants.sorted { $0.bandwidth > $1.bandwidth }, segments: [], mediaSequence: mediaSequence, isEndList: isEndList)
         }
         guard !segments.isEmpty else { throw HLSParserError.emptyPlaylist }
         let markedSegments = markLikelyAdSegments(segments)
-        return HLSPlaylist(variants: [], segments: markedSegments, mediaSequence: mediaSequence, isEndList: isEndList)
+        let safeguarded = suppressingImplausibleAds(markedSegments)
+        return HLSPlaylist(
+            variants: [],
+            segments: safeguarded.segments,
+            mediaSequence: mediaSequence,
+            isEndList: isEndList,
+            adDetectionSuppressed: safeguarded.suppressed
+        )
+    }
+
+    /// CLASS 값이 정확히 일치할 때만 광고로 보는, 알려진 광고용 DATERANGE 분류.
+    private static let knownAdDateRangeClasses: Set<String> = ["com.apple.hls.interstitial"]
+
+    /// 디렉터리 이름이 정확히 일치할 때만 광고로 보는 경로 구성요소.
+    private static let adDirectoryNames: Set<String> = [
+        "ad", "ads", "advert", "adverts", "advertisement", "advertisements",
+        "preroll", "pre-roll", "midroll", "mid-roll", "postroll", "post-roll",
+        "vast", "commercial", "commercials"
+    ]
+
+    private static func positiveDuration(_ raw: String?) -> Double? {
+        guard let raw, let value = Double(raw.trimmingCharacters(in: .whitespaces)),
+              value.isFinite, value > 0 else { return nil }
+        return value
+    }
+
+    /// `#EXT-X-CUE-OUT:30` 과 `#EXT-X-CUE-OUT:DURATION=30` 두 형태를 모두 읽는다. 길이가 없으면 nil.
+    private static func cueOutDuration(_ line: String) -> Double? {
+        guard let colon = line.firstIndex(of: ":") else { return nil }
+        let raw = String(line[line.index(after: colon)...])
+        let firstToken = raw.split(separator: ",").first.map(String.init)
+        if let value = positiveDuration(firstToken) { return value }
+        return positiveDuration(attributes(raw)["DURATION"])
+    }
+
+    /// 광고로 판정된 조각의 총 길이가 전체의 30%를 넘으면 오판으로 보고 광고 표시를 모두 해제한다.
+    private static func suppressingImplausibleAds(_ segments: [HLSSegment]) -> (segments: [HLSSegment], suppressed: Bool) {
+        let adSegments = segments.filter { $0.isAd }
+        guard !adSegments.isEmpty else { return (segments, false) }
+        let totalDuration = segments.reduce(0.0) { $0 + max(0, $1.duration) }
+        let adDuration = adSegments.reduce(0.0) { $0 + max(0, $1.duration) }
+        let fraction: Double
+        if totalDuration > 0 {
+            fraction = adDuration / totalDuration
+        } else {
+            fraction = Double(adSegments.count) / Double(segments.count)
+        }
+        guard fraction > 0.30 else { return (segments, false) }
+        let cleared = segments.map { segment in
+            HLSSegment(
+                id: segment.id,
+                sequence: segment.sequence,
+                url: segment.url,
+                duration: segment.duration,
+                byteRange: segment.byteRange,
+                key: segment.key,
+                map: segment.map,
+                startsDiscontinuity: segment.startsDiscontinuity,
+                isAd: false
+            )
+        }
+        return (cleared, true)
     }
 
     private static func markLikelyAdSegments(_ segments: [HLSSegment]) -> [HLSSegment] {
         // 只按“明确证据”判广告，不单凭 CDN/host 变化下结论——正文换 CDN 很常见。
         // 这里的两条证据都带互证：加密状态 + 目录身份 + 时长占比。
-        let adTokens = ["advert", "/ad/", "/ads/", "preroll", "pre-roll", "vast", "commercial", "promo"]
+        // URL 휴리스틱은 부분 문자열이 아니라 디렉터리 이름(경로 구성요소)의 정확 일치로만 본다.
         var adIndices = Set<Int>()
         for (index, segment) in segments.enumerated() {
-            let address = segment.url.absoluteString.lowercased()
-            if adTokens.contains(where: { address.contains($0) }) { adIndices.insert(index) }
+            let directories = segment.url.pathComponents.dropLast().map { $0.lowercased() }
+            if directories.contains(where: { adDirectoryNames.contains($0) }) { adIndices.insert(index) }
         }
         guard segments.count > 1 else { return applying(adIndices, to: segments) }
 

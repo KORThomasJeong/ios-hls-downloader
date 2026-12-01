@@ -4,7 +4,7 @@ import UIKit
 enum BuildIdentity {
     private static let info = Bundle.main.infoDictionary ?? [:]
 
-    static let appVersion = info["CFBundleShortVersionString"] as? String ?? "未知"
+    static let appVersion = info["CFBundleShortVersionString"] as? String ?? String(localized: "未知")
     static let buildNumber = info["CFBundleVersion"] as? String ?? "LOCAL"
     static let internalVersion = "DEV-\(buildNumber)"
     static let commit: String = {
@@ -13,7 +13,7 @@ enum BuildIdentity {
     }()
 
     static var copyText: String {
-        "HLS 下载器\n应用版本：\(appVersion)\n内部版本：\(internalVersion)\n构建编号：\(buildNumber)\nGit Commit：\(commit)"
+        String(localized: "HLS 下载器\n应用版本：\(appVersion)\n内部版本：\(internalVersion)\n构建编号：\(buildNumber)\nGit Commit：\(commit)")
     }
 
     static func copyToPasteboard() {
@@ -59,11 +59,11 @@ enum DownloadCapabilities {
     }
 
     static let items: [Item] = [
-        Item(title: "HLS VOD 播放列表", support: .full),
-        Item(title: "AES-128 加密", support: .full),
-        Item(title: "TS 兼容播放（VLC）", support: .full),
-        Item(title: "TS 无损封装 MP4（尽力尝试）", support: .bestEffort),
-        Item(title: "直播 / DRM / SAMPLE-AES", support: .unsupported),
+        Item(title: String(localized: "HLS VOD 播放列表"), support: .full),
+        Item(title: String(localized: "AES-128 加密"), support: .full),
+        Item(title: String(localized: "TS 兼容播放（VLC）"), support: .full),
+        Item(title: String(localized: "TS 无损封装 MP4（尽力尝试）"), support: .bestEffort),
+        Item(title: String(localized: "直播 / DRM / SAMPLE-AES"), support: .unsupported),
     ]
 }
 

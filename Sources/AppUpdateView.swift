@@ -79,7 +79,7 @@ struct AppUpdateView: View {
             }
             }
         }
-        .navigationTitle(PersonalBuild.upstreamServicesEnabled ? "检查更新" : "버전 정보")
+        .navigationTitle(PersonalBuild.upstreamServicesEnabled ? String(localized: "检查更新") : String(localized: "버전 정보"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
             if PersonalBuild.upstreamServicesEnabled && updateService.latest == nil && updateService.errorMessage == nil {

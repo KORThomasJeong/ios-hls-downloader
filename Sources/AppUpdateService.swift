@@ -15,7 +15,7 @@ final class AppUpdateService: ObservableObject {
     @Published private(set) var latest: PublishedAppVersion?
     @Published private(set) var isChecking = false
     @Published private(set) var errorMessage: String?
-    @Published private(set) var status = "点击按钮检查最新版本"
+    @Published private(set) var status = String(localized: "点击按钮检查最新版本")
 
     /// 内置的 AList 分享地址；分享一旦重建 ID 就变，所以在「检查更新」页留了覆盖入口，
     /// 不必为了换个地址重新打包。
@@ -33,7 +33,7 @@ final class AppUpdateService: ObservableObject {
     }
 
     var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "未知"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? String(localized: "未知")
     }
     var currentBuild: Int {
         Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0") ?? 0
@@ -50,7 +50,7 @@ final class AppUpdateService: ObservableObject {
               !raw.isEmpty else { return nil }
         guard let date = Self.parseISO8601(raw) else { return raw }
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.locale = Locale.current
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return formatter.string(from: date)
@@ -131,10 +131,10 @@ final class AppUpdateService: ObservableObject {
             }
             latest = PublishedAppVersion(version: version, build: remoteBuild,
                 releaseNotes: notes, otaUrl: ota, publishedAt: publishedAt)
-            status = "检查完成"
+            status = String(localized: "检查完成")
         } catch {
-            errorMessage = "检查更新失败：\(error.localizedDescription)"
-            status = "检查失败"
+            errorMessage = String(localized: "检查更新失败：\(error.localizedDescription)")
+            status = String(localized: "检查失败")
         }
     }
 

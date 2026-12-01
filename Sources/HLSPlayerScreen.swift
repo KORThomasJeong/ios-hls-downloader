@@ -166,9 +166,9 @@ struct HLSPlayerScreen: View {
 
             Group {
                 if usesVLC {
-                    VLCPlayerView(url: currentURL, headers: headers, isPlaying: $vlcIsPlaying, seekRequest: $vlcSeekRequest, onStatusChange: { status in
+                    VLCPlayerView(url: currentURL, headers: headers, isPlaying: $vlcIsPlaying, seekRequest: $vlcSeekRequest, onStatusChange: { status, isError in
                         vlcStatusMessage = status
-                        if let status, status.hasPrefix("播放失败") { playerErrorMessage = status }
+                        if isError, let status { playerErrorMessage = status }
                     }, onProgressChange: { position, duration in
                         lastKnownPlaybackPosition = position
                         lastKnownPlaybackDuration = duration

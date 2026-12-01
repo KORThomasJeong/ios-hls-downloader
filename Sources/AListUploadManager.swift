@@ -19,13 +19,13 @@ enum AListUploadError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidServer: return "AList 地址无效，请填写完整的 HTTP 或 HTTPS 地址。"
-        case .usernameEmpty: return "AList 用户名为空：请检查用户名是否只包含空格。"
-        case .passwordEmpty: return "AList 密码为空：请重新输入密码。"
-        case .invalidResponse: return "AList 返回了无法识别的响应。"
+        case .invalidServer: return String(localized: "AList 地址无效，请填写完整的 HTTP 或 HTTPS 地址。")
+        case .usernameEmpty: return String(localized: "AList 用户名为空：请检查用户名是否只包含空格。")
+        case .passwordEmpty: return String(localized: "AList 密码为空：请重新输入密码。")
+        case .invalidResponse: return String(localized: "AList 返回了无法识别的响应。")
         case .server(let message): return message
-        case .fileUnavailable: return "本地文件不存在或无法读取。"
-        case .uploadInProgress: return "当前已有文件正在上传。"
+        case .fileUnavailable: return String(localized: "本地文件不存在或无法读取。")
+        case .uploadInProgress: return String(localized: "当前已有文件正在上传。")
         }
     }
 }
@@ -85,7 +85,7 @@ final class AListUploadManager: NSObject, ObservableObject, URLSessionTaskDelega
     @Published private(set) var isUploading = false
     @Published private(set) var progress = 0.0
     @Published private(set) var currentFilePath: String?
-    @Published private(set) var status = "尚未上传"
+    @Published private(set) var status = String(localized: "尚未上传")
 
     private var session: URLSession?
     private var uploadTask: URLSessionUploadTask?
@@ -139,7 +139,7 @@ final class AListUploadManager: NSObject, ObservableObject, URLSessionTaskDelega
         }
         let code = object["code"] as? Int ?? 0
         guard code == 200 else {
-            throw AListUploadError.server(object["message"] as? String ?? "读取 AList 目录失败")
+            throw AListUploadError.server(object["message"] as? String ?? String(localized: "读取 AList 目录失败"))
         }
         let payload = object["data"] as? [String: Any]
         let entries = payload?["content"] as? [[String: Any]] ?? []
@@ -188,7 +188,7 @@ final class AListUploadManager: NSObject, ObservableObject, URLSessionTaskDelega
         request.setValue(String(fileSize), forHTTPHeaderField: "Content-Length")
 
         progress = 0
-        status = "正在上传…"
+        status = String(localized: "正在上传…")
         currentFilePath = fileURL.path
         isUploading = true
 
@@ -211,7 +211,7 @@ final class AListUploadManager: NSObject, ObservableObject, URLSessionTaskDelega
 
     func cancel() {
         uploadTask?.cancel()
-        status = "正在取消上传…"
+        status = String(localized: "正在取消上传…")
     }
 
     nonisolated func urlSession(
@@ -227,7 +227,7 @@ final class AListUploadManager: NSObject, ObservableObject, URLSessionTaskDelega
         let total = ByteCountFormatter.string(fromByteCount: totalBytesExpectedToSend, countStyle: .file)
         Task { @MainActor in
             self.progress = fraction
-            self.status = "上传中 · \(sent) / \(total)"
+            self.status = String(localized: "上传中 · \(sent) / \(total)")
         }
     }
 
@@ -241,14 +241,14 @@ final class AListUploadManager: NSObject, ObservableObject, URLSessionTaskDelega
         }
 
         if let error {
-            status = "上传失败：\(error.localizedDescription)"
+            status = String(localized: "上传失败：\(error.localizedDescription)")
             continuation?.resume(throwing: error)
             continuation = nil
             return
         }
         guard let http = response as? HTTPURLResponse else {
             let error = AListUploadError.invalidResponse
-            status = "上传失败：\(error.localizedDescription)"
+            status = String(localized: "上传失败：\(error.localizedDescription)")
             continuation?.resume(throwing: error)
             continuation = nil
             return
@@ -258,22 +258,22 @@ final class AListUploadManager: NSObject, ObservableObject, URLSessionTaskDelega
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             let message = "HTTP \(http.statusCode)"
             let error = AListUploadError.server(message)
-            status = "上传失败：\(message)"
+            status = String(localized: "上传失败：\(message)")
             continuation?.resume(throwing: error)
             continuation = nil
             return
         }
         let code = object["code"] as? Int ?? http.statusCode
         guard code == 200 else {
-            let message = object["message"] as? String ?? "AList 错误码 \(code)"
+            let message = object["message"] as? String ?? String(localized: "AList 错误码 \(code)")
             let error = AListUploadError.server(message)
-            status = "上传失败：\(message)"
+            status = String(localized: "上传失败：\(message)")
             continuation?.resume(throwing: error)
             continuation = nil
             return
         }
         progress = 1
-        status = "上传完成"
+        status = String(localized: "上传完成")
         continuation?.resume()
         continuation = nil
     }
@@ -310,18 +310,18 @@ final class AListUploadManager: NSObject, ObservableObject, URLSessionTaskDelega
         guard (200..<300).contains(http.statusCode) else {
             let message = object?["message"] as? String
                 ?? String(data: data.prefix(300), encoding: .utf8)
-                ?? "服务器未返回可读错误信息"
-            throw AListUploadError.server("AList 登录请求失败（HTTP \(http.statusCode)）：\(message)")
+                ?? String(localized: "服务器未返回可读错误信息")
+            throw AListUploadError.server(String(localized: "AList 登录请求失败（HTTP \(http.statusCode)）：\(message)"))
         }
         guard let object else {
-            throw AListUploadError.server("AList 登录响应不是有效 JSON（HTTP \(http.statusCode)）")
+            throw AListUploadError.server(String(localized: "AList 登录响应不是有效 JSON（HTTP \(http.statusCode)）"))
         }
         let code = object["code"] as? Int ?? http.statusCode
         guard code == 200,
               let payload = object["data"] as? [String: Any],
               let token = payload["token"] as? String,
               !token.isEmpty else {
-            throw AListUploadError.server(object["message"] as? String ?? "AList 登录失败（响应中没有 Token，错误码 \(code)）")
+            throw AListUploadError.server(object["message"] as? String ?? String(localized: "AList 登录失败（响应中没有 Token，错误码 \(code)）"))
         }
         return token
     }

@@ -821,7 +821,7 @@ struct ContentView: View {
                                         referrer: currentPageURL,
                                         downloadAction: (isHLS || isDirect) ? {
                                             if isHLS {
-                                                downloadQueue.enqueueHLS(url, cookies: cookies, fileName: downloadTitle(for: url), stripMarkedAds: hlsDownloadStripMarkedAds)
+                                                downloadQueue.enqueueHLS(url, cookies: cookies, fileName: downloadTitle(for: url), stripMarkedAds: hlsDownloadStripMarkedAds, referer: downloadReferrer(for: url))
                                             } else {
                                                 downloadQueue.enqueueDirect(url, cookies: cookies, referrer: downloadReferrer(for: url), fileName: downloadTitle(for: url))
                                             }
@@ -1570,7 +1570,7 @@ struct ContentView: View {
                         FileCategoryChips(counts: fileCategoryCounts, selection: $selectedFileCategory)
                         List {
                             if fileGroups.isEmpty {
-                                Text("「\(selectedFileCategory.rawValue)」里还没有文件")
+                                Text("「\(selectedFileCategory.localizedTitle)」里还没有文件")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity, alignment: .center)
@@ -1603,7 +1603,7 @@ struct ContentView: View {
                     Menu {
                         Picker("排序", selection: $fileSortOrder) {
                             ForEach(FileSortOrder.allCases) { order in
-                                Text(order.rawValue).tag(order)
+                                Text(order.localizedTitle).tag(order)
                             }
                         }
                     } label: {
@@ -1710,7 +1710,7 @@ struct ContentView: View {
                     NavigationLink {
                         AppUpdateView()
                     } label: {
-                        settingsRow(PersonalBuild.upstreamServicesEnabled ? "检查更新" : "버전 정보", "当前 \(BuildIdentity.appVersion) (\(BuildIdentity.buildNumber))", "arrow.down.circle")
+                        settingsRow(PersonalBuild.upstreamServicesEnabled ? String(localized: "检查更新") : String(localized: "버전 정보"), String(localized: "当前 \(BuildIdentity.appVersion) (\(BuildIdentity.buildNumber))"), "arrow.down.circle")
                     }
                 }
             }
@@ -2170,6 +2170,10 @@ struct ContentView: View {
                                         Text(variant.resolution ?? String(localized: "清晰度未知")).font(.headline)
                                         Text(variant.bandwidth > 0 ? String(format: "%.2f Mbps", Double(variant.bandwidth) / 1_000_000) : String(localized: "码率未知"))
                                             .font(.caption).foregroundStyle(.secondary)
+                                        if variant.hasSeparateAudio {
+                                            Text(String(localized: "오디오 별도 트랙 · 소리 없이 저장될 수 있음"))
+                                                .font(.caption2).foregroundStyle(.orange)
+                                        }
                                     }
                                     Spacer()
                                     Image(systemName: selectedVariantURL == variant.url ? "largecircle.fill.circle" : "circle")
@@ -2438,7 +2442,7 @@ struct ContentView: View {
 
         Task {
             do {
-                let result = try await downloader.inspectPlaylist(url, cookies: cookies)
+                let result = try await downloader.inspectPlaylist(url, cookies: cookies, referer: downloadReferrer(for: url))
                 guard candidates.contains(where: { candidateKey($0) == key }) else { return }
                 if !result.variants.isEmpty {
                     candidateMetadata[key] = String(localized: "主播放列表") + " · " + String(localized: "\(result.variants.count) 个清晰度")
@@ -2896,9 +2900,11 @@ struct ContentView: View {
         parsedIsEndList = false
         errorMessage = nil
         isInspecting = true
+        // 감지된 페이지에서 온 재생목록이면 그 페이지 주소를 Referer로 쓴다(직접 입력한 주소는 nil).
+        let referer = candidatePages[candidateKey(url)]
         Task {
             do {
-                let result = try await downloader.inspectPlaylist(url, cookies: cookies)
+                let result = try await downloader.inspectPlaylist(url, cookies: cookies, referer: referer)
                 await MainActor.run {
                     variants = result.variants
                     parsedSegmentCount = result.segmentCount
@@ -2916,12 +2922,14 @@ struct ContentView: View {
 
     private func startPendingDownload() {
         guard let url = selectedVariantURL ?? pendingURL else { return }
+        // 감지된 페이지에서 온 재생목록이면 그 페이지 주소를 Referer로 넘긴다(직접 입력한 주소는 nil).
+        let referer = pendingURL.flatMap { candidatePages[candidateKey($0)] }
         showingVariants = false
         directURL = ""
         pendingURL = nil
         selectedVariantURL = nil
         variants = []
-        startDownload(url, cookies: pendingCookies)
+        startDownload(url, cookies: pendingCookies, referer: referer)
         pendingCookies = []
     }
 
@@ -2932,8 +2940,8 @@ struct ContentView: View {
         return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, secs) : String(format: "%d:%02d", minutes, secs)
     }
 
-    private func startDownload(_ url: URL, cookies: [HTTPCookie]) {
-        downloadQueue.enqueueHLS(url, cookies: cookies, fileName: downloadTitle(for: url), stripMarkedAds: hlsDownloadStripMarkedAds)
+    private func startDownload(_ url: URL, cookies: [HTTPCookie], referer: URL? = nil) {
+        downloadQueue.enqueueHLS(url, cookies: cookies, fileName: downloadTitle(for: url), stripMarkedAds: hlsDownloadStripMarkedAds, referer: referer)
         showingDownloads = true
     }
 
@@ -3113,7 +3121,7 @@ struct ContentView: View {
 
     private static let fileTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.locale = Locale.current
         formatter.dateFormat = String(localized: "M月d日 HH:mm")
         return formatter
     }()
@@ -3183,6 +3191,11 @@ struct AppDiagnosticsLogView: View {
                     diagnostics.refresh()
                 } label: {
                     Label("刷新日志", systemImage: "arrow.clockwise")
+                }
+                Button(role: .destructive) {
+                    diagnostics.clear()
+                } label: {
+                    Label("로그 지우기", systemImage: "trash")
                 }
             }
 

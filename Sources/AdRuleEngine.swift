@@ -395,6 +395,8 @@ final class AdRuleEngine: ObservableObject {
                 .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
             let selector = String(line[marker.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !hosts.isEmpty, !selector.isEmpty, selector.count <= 500 else { return nil }
+            // 선택자가 그대로 스타일 규칙에 이어 붙으므로, 규칙 블록을 닫거나 새로 여는 문자가 있으면 버린다.
+            guard !selector.contains("{"), !selector.contains("}"), !selector.contains("<") else { return nil }
             return ["hosts": hosts, "selector": selector]
         }
         .prefix(limit)
@@ -426,7 +428,7 @@ final class AdRuleEngine: ObservableObject {
 private let adNeverBlock: Set<String> = [
     "baidu.com", "deepseek.com", "github.com", "apple.com", "icloud.com",
     "bilibili.com", "zhihu.com", "weibo.com", "qq.com", "weixin.qq.com",
-    "taobao.com", "tmall.com", "jd.com", "alipay.com", "xiaokaig.top",
+    "taobao.com", "tmall.com", "jd.com", "alipay.com",
     "doubao.com", "douyin.com", "youtube.com", "bing.com"
 ]
 

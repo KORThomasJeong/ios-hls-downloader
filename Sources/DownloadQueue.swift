@@ -79,6 +79,8 @@ enum DownloadQueueKind {
 final class DownloadQueueItem: ObservableObject, Identifiable {
     let id = UUID()
     var kind: DownloadQueueKind
+    /// HLS 다운로드 요청에 Referer/Origin으로 붙일, 감지 당시의 페이지 주소.
+    var hlsReferer: URL?
     let hlsManager: HLSDownloadManager?
     let directManager: DirectVideoDownloadManager?
 
@@ -193,8 +195,11 @@ final class DownloadQueueManager: ObservableObject {
     }
 
     @discardableResult
-    func enqueueHLS(_ url: URL, cookies: [HTTPCookie] = [], fileName: String? = nil, stripMarkedAds: Bool = true) -> DownloadQueueItem {
+    func enqueueHLS(_ url: URL, cookies: [HTTPCookie] = [], fileName: String? = nil, stripMarkedAds: Bool = true, referer: URL? = nil) -> DownloadQueueItem {
         if let existing = items.first(where: { $0.sourceURL == url && [.queued, .downloading, .paused].contains($0.state) }) {
+            if existing.state == .queued, existing.hlsReferer == nil, let referer {
+                existing.hlsReferer = referer
+            }
             if existing.state == .queued, let fileName, !fileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 switch existing.kind {
                 case .hls:
@@ -206,6 +211,7 @@ final class DownloadQueueManager: ObservableObject {
             return existing
         }
         let item = DownloadQueueItem(kind: .hls(url, cookies, fileName.map { proposedFileName($0) }, stripMarkedAds))
+        item.hlsReferer = referer
         items.insert(item, at: 0)
         pump()
         return item
@@ -236,7 +242,7 @@ final class DownloadQueueManager: ObservableObject {
 
     func applicationDidBecomeActive() {
         backgroundExpired = false
-        for item in items where item.state == .paused && item.status == "系统后台时间到期，已暂停" {
+        for item in items where item.state == .paused && item.status == String(localized: "系统后台时间到期，已暂停") {
             item.state = .queued
         }
         pump()
@@ -316,10 +322,11 @@ final class DownloadQueueManager: ObservableObject {
         item.errorMessage = nil
 
         if let hls = item.hlsManager, case .hls(let url, let cookies, let fileName, let stripMarkedAds) = item.kind {
+            let referer = item.hlsReferer
             item.runner = Task { [weak self, weak item] in
                 guard let item else { return }
                 do {
-                    let output = try await hls.start(url: url, cookies: cookies, fileName: fileName, stripMarkedAds: stripMarkedAds)
+                    let output = try await hls.start(url: url, cookies: cookies, fileName: fileName, stripMarkedAds: stripMarkedAds, referer: referer)
                     self?.finish(item, output: output)
                 } catch {
                     if error is CancellationError || Task.isCancelled {
@@ -393,7 +400,7 @@ final class DownloadQueueManager: ObservableObject {
         backgroundExpired = true
         for item in items where item.state == .downloading {
             item.state = .paused
-            item.status = "系统后台时间到期，已暂停"
+            item.status = String(localized: "系统后台时间到期，已暂停")
             item.runner?.cancel()
             if let direct = item.directManager {
                 direct.pause()

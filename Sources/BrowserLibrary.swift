@@ -146,6 +146,8 @@ final class DirectVideoDownloadManager: NSObject, ObservableObject, URLSessionDo
             }
         }
         if let referrer { request.setValue(referrer.absoluteString, forHTTPHeaderField: "Referer") }
+        // HLS 경로와 같은 모바일 Safari User-Agent를 붙인다(기본 UA는 일부 서버가 403으로 막는다).
+        request.setValue(HLSRequestDefaults.userAgent, forHTTPHeaderField: "User-Agent")
 
         preferredFileName = fileName
         progress = 0

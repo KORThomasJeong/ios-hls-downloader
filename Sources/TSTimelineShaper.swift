@@ -117,18 +117,24 @@ final class TSTimelineShaper {
                     offset += 1 + adaptationLength
                 }
                 guard (packet[1] & 0x40) != 0, adaptationControl & 0x01 != 0,
-                      offset + 14 <= packetSize,
+                      offset + 9 <= packetSize,
                       packet[offset] == 0x00, packet[offset + 1] == 0x00, packet[offset + 2] == 0x01 else {
                     continue
                 }
                 let flags = packet[offset + 7]
-                if flags & 0x80 != 0 {
-                    let target = packet + offset + 9
-                    writeTimestamp(target, wrapAdd(readTimestamp(target), delta))
-                }
-                if flags & 0x40 != 0 {
-                    let target = packet + offset + 14
-                    writeTimestamp(target, wrapAdd(readTimestamp(target), delta))
+                let hasPTS = flags & 0x80 != 0
+                let hasDTS = flags & 0x40 != 0
+                // DTS만 있는 조합은 규격상 없다. PTS가 없으면 손대지 않는다.
+                guard hasPTS else { continue }
+                // PTS는 offset+9..13, DTS는 offset+14..18. 필요한 바이트가 이 패킷(188바이트) 안에
+                // 다 들어 있지 않으면 다음 패킷을 덮어쓰게 되므로 이 패킷은 건드리지 않는다.
+                let requiredEnd = hasDTS ? offset + 19 : offset + 14
+                guard requiredEnd <= packetSize else { continue }
+                let ptsTarget = packet + offset + 9
+                writeTimestamp(ptsTarget, wrapAdd(readTimestamp(ptsTarget), delta))
+                if hasDTS {
+                    let dtsTarget = packet + offset + 14
+                    writeTimestamp(dtsTarget, wrapAdd(readTimestamp(dtsTarget), delta))
                 }
             }
         }

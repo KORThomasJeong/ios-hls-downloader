@@ -7,9 +7,14 @@ final class AppDiagnostics: ObservableObject {
 
     @Published private(set) var recentText = ""
     private let fileURL: URL
-    private let maxBytes = 2 * 1024 * 1024
-    private let previewBytes = 20_000
-    private var lastPreviewUpdate = Date.distantPast
+    private let writer: DiagnosticsFileWriter
+    private static let maxBytes = 2 * 1024 * 1024
+    /// 화면용 미리보기: 파일을 다시 읽지 않고 메모리의 최근 줄들(합계 약 24,000자)에서 만든다.
+    private let previewCharacterLimit = 24_000
+    private var recentLines: [String] = []
+    private var recentCharacterCount = 0
+    private var previewDirty = false
+    private var previewUpdateScheduled = false
     private var lastEventAt: [String: Date] = [:]
     private var suppressedCounts: [String: Int] = [:]
     private static let formatter: ISO8601DateFormatter = {
@@ -35,11 +40,49 @@ final class AppDiagnostics: ObservableObject {
             }
         }
         fileURL = target
-        if !manager.fileExists(atPath: fileURL.path) {
-            manager.createFile(atPath: fileURL.path, contents: nil)
+        if !manager.fileExists(atPath: target.path) {
+            manager.createFile(atPath: target.path, contents: nil)
+        }
+        writer = DiagnosticsFileWriter(fileURL: target, maxBytes: Self.maxBytes)
+        // 시작할 때 한 번만 파일 끝부분을 읽어 이전 실행의 최근 기록을 미리보기에 채운다.
+        let tail = Self.loadTail(of: target, maxBytes: 72_000)
+        for line in tail.split(separator: "\n", omittingEmptySubsequences: true) {
+            remember(String(line) + "\n")
         }
         refresh()
         log("APP", "诊断日志启动")
+    }
+
+    private static func loadTail(of url: URL, maxBytes: Int) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return "" }
+        defer { try? handle.close() }
+        let size: UInt64 = (try? handle.seekToEnd()) ?? 0
+        let start: UInt64 = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
+        do {
+            try handle.seek(toOffset: start)
+        } catch {
+            return ""
+        }
+        let data: Data = (try? handle.readToEnd()) ?? Data()
+        let text = String(decoding: data, as: UTF8.self)
+        // 중간에서 잘라 읽었으면 첫 줄은 온전하지 않으니 버린다.
+        if start > 0, let newline = text.firstIndex(of: "\n") {
+            return String(text[text.index(after: newline)...])
+        }
+        return text
+    }
+
+    /// 링 버퍼에 한 줄을 넣고, 상한을 넘으면 오래된 줄부터 버린다.
+    private func remember(_ line: String) {
+        recentLines.append(line)
+        recentCharacterCount += line.count
+        var dropCount = 0
+        while recentCharacterCount > previewCharacterLimit, dropCount < recentLines.count - 1 {
+            recentCharacterCount -= recentLines[dropCount].count
+            dropCount += 1
+        }
+        if dropCount > 0 { recentLines.removeFirst(dropCount) }
+        previewDirty = true
     }
 
     func log(_ category: String, _ message: String, deduplicateFor interval: TimeInterval = 1.0) {
@@ -61,61 +104,158 @@ final class AppDiagnostics: ObservableObject {
     }
 
     private func append(_ line: String) {
-        guard let data = line.data(using: .utf8) else { return }
-        do {
-            let handle = try FileHandle(forWritingTo: fileURL)
-            try handle.seekToEnd()
-            try handle.write(contentsOf: data)
-            try handle.close()
+        // 파일 쓰기는 전용 직렬 큐에서, 화면용 미리보기는 메모리 링 버퍼에서 만든다.
+        writer.append(line)
+        remember(line)
+        schedulePreviewUpdate()
+    }
 
-            let size = ((try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            if size > maxBytes {
-                var contents = (try? Data(contentsOf: fileURL)) ?? Data()
-                let keepFrom = contents.count / 2
-                if let newline = contents[keepFrom...].firstIndex(of: 10) {
-                    contents = Data(contents[(newline + 1)...])
-                } else {
-                    contents = Data()
-                }
-                try contents.write(to: fileURL, options: .atomic)
-            }
-        } catch {
-            NSLog("Diagnostics write failed: %@", error.localizedDescription)
-        }
-
-        if Date().timeIntervalSince(lastPreviewUpdate) > 0.5 || line.contains("[ERROR]") {
-            refresh()
+    /// 미리보기 갱신을 0.5초 단위로 묶어 메인에서 한 번에 반영한다.
+    private func schedulePreviewUpdate() {
+        guard !previewUpdateScheduled else { return }
+        previewUpdateScheduled = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard let self = self else { return }
+            self.previewUpdateScheduled = false
+            self.refresh()
         }
     }
 
     func refresh() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let value = String(data: data, encoding: .utf8) else { return }
-        recentText = String(value.suffix(previewBytes))
-        lastPreviewUpdate = Date()
+        guard previewDirty else { return }
+        previewDirty = false
+        recentText = recentLines.joined()
     }
 
     func copyRecent(maxLines: Int = 200) -> String {
-        let value = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? recentText
+        writer.flush()
+        let value = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? recentLines.joined()
         return value.split(separator: "\n", omittingEmptySubsequences: false)
             .suffix(maxLines).joined(separator: "\n")
     }
 
-    func exportURL() -> URL { fileURL }
+    func exportURL() -> URL {
+        writer.flush()
+        return fileURL
+    }
 
+    /// 진단 로그를 모두 지운다(파일 + 메모리 미리보기).
+    func clear() {
+        writer.clear()
+        recentLines.removeAll()
+        recentCharacterCount = 0
+        lastEventAt.removeAll()
+        suppressedCounts.removeAll()
+        previewDirty = false
+        recentText = ""
+    }
+
+    /// 로그용 주소: 쿼리 이름만 남기고 값은 전부 가린다. 경로는 그대로 둔다.
     static func safeURL(_ url: URL?) -> String {
         guard var components = url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) else {
             return url?.absoluteString ?? "<nil>"
         }
         if components.user != nil { components.user = "[redacted]" }
         if components.password != nil { components.password = "[redacted]" }
-        let sensitive = ["token", "access_token", "auth", "authorization", "key", "api_key", "password", "sign", "signature"]
-        components.queryItems = components.queryItems?.map { item in
-            sensitive.contains(item.name.lowercased())
-                ? URLQueryItem(name: item.name, value: "[redacted]")
-                : item
+        let items: [URLQueryItem] = components.queryItems ?? []
+        let fragment: String? = components.fragment
+        components.query = nil
+        components.fragment = nil
+        guard var text = components.string else { return "<invalid-url>" }
+        if !items.isEmpty {
+            let names: [String] = items.map { item in
+                item.value == nil ? item.name : item.name + "=…"
+            }
+            text += "?" + names.joined(separator: "&")
         }
-        return components.string ?? "<invalid-url>"
+        if let fragment = fragment {
+            text += "#" + fragment
+        }
+        return text
+    }
+}
+
+/// 진단 로그 파일 쓰기 전담. 모든 파일 접근은 직렬 큐 안에서만 한다.
+private final class DiagnosticsFileWriter: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "app.diagnostics.writer", qos: .utility)
+    private let fileURL: URL
+    private let maxBytes: Int
+    // 아래 두 값은 queue 안에서만 읽고 쓴다.
+    private var handle: FileHandle?
+    private var currentSize = 0
+
+    init(fileURL: URL, maxBytes: Int) {
+        self.fileURL = fileURL
+        self.maxBytes = maxBytes
+    }
+
+    func append(_ line: String) {
+        queue.async {
+            self.write(line)
+        }
+    }
+
+    /// 대기 중인 쓰기가 모두 파일에 반영될 때까지 기다린다.
+    func flush() {
+        queue.sync {}
+    }
+
+    func clear() {
+        queue.sync {
+            self.closeHandle()
+            do {
+                try Data().write(to: self.fileURL, options: .atomic)
+            } catch {
+                NSLog("Diagnostics clear failed: %@", error.localizedDescription)
+            }
+        }
+    }
+
+    private func closeHandle() {
+        try? handle?.close()
+        handle = nil
+        currentSize = 0
+    }
+
+    private func openHandle() throws -> FileHandle {
+        if let existing = handle { return existing }
+        if !FileManager.default.fileExists(atPath: fileURL.path) {
+            FileManager.default.createFile(atPath: fileURL.path, contents: nil)
+        }
+        let opened = try FileHandle(forWritingTo: fileURL)
+        let end: UInt64 = try opened.seekToEnd()
+        currentSize = Int(end)
+        handle = opened
+        return opened
+    }
+
+    private func write(_ line: String) {
+        guard let data = line.data(using: .utf8) else { return }
+        do {
+            let target = try openHandle()
+            try target.write(contentsOf: data)
+            currentSize += data.count
+            if currentSize > maxBytes {
+                try rotate()
+            }
+        } catch {
+            NSLog("Diagnostics write failed: %@", error.localizedDescription)
+            closeHandle()
+        }
+    }
+
+    /// 2MB 초과 시 뒤 절반만 남긴다. 원자적 쓰기는 파일을 바꿔치기하므로 핸들을 닫고 다음 쓰기에서 다시 연다.
+    private func rotate() throws {
+        closeHandle()
+        var contents = (try? Data(contentsOf: fileURL)) ?? Data()
+        let keepFrom = contents.count / 2
+        if let newline = contents[keepFrom...].firstIndex(of: 10) {
+            contents = Data(contents[(newline + 1)...])
+        } else {
+            contents = Data()
+        }
+        try contents.write(to: fileURL, options: .atomic)
     }
 }
 
@@ -889,10 +1029,13 @@ final class BrowserController: ObservableObject {
     }
 
     /// 同址探针：只取响应头（Range: bytes=0-0），用来和 WebView 那次导航做对照。
+    /// 탐침 요청이 앱을 식별하지 않도록 일반 iPhone Safari UA를 쓴다.
+    private static let probeUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+
     private func probeReachability(for url: URL) {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-        request.setValue("HLSDownloaderProbe/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(Self.probeUserAgent, forHTTPHeaderField: "User-Agent")
         let started = Date()
         let session = URLSession(configuration: .ephemeral)
         session.dataTask(with: request) { _, response, error in
@@ -2037,6 +2180,8 @@ struct BrowserView: UIViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             if message.name == "newTab" {
+                // 탭을 여는 요청은 메인 프레임에서 온 것만 받는다(iframe 광고가 탭을 열지 못하게).
+                guard message.frameInfo.isMainFrame else { return }
                 guard let value = message.body as? String, let url = URL(string: value),
                       ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return }
                 if isPopupBlockingEnabled {
@@ -2049,7 +2194,8 @@ struct BrowserView: UIViewRepresentable {
             }
             guard ["hls", "video"].contains(message.name),
                   let value = message.body as? String,
-                  let url = URL(string: value) else { return }
+                  let url = URL(string: value),
+                  ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
             capture(url, isDirectVideo: message.name == "video")
         }
 

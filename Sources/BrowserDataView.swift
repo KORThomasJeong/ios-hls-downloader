@@ -247,8 +247,15 @@ final class BrowserDataModel: ObservableObject {
             library?.clearBrowsingHistory()
         }
 
+        // 전체 삭제(모든 항목 선택)일 때는 방문 주소가 남아 있는 진단 로그도 함께 지운다.
+        let clearsEverything = targets.count == categories.count
+        if clearsEverything {
+            AppDiagnostics.shared.clear()
+        }
+
         let names = targets.map(\.title).joined(separator: String(localized: "、"))
-        statusMessage = String(localized: "已清除：\(names)")
+        let cleared = String(localized: "已清除：\(names)")
+        statusMessage = clearsEverything ? cleared + " · " + String(localized: "진단 로그도 지웠습니다") : cleared
         AppDiagnostics.shared.log("DATA", "清除浏览器数据：\(names)，类型 \(types.count) 项")
         await refresh()
     }

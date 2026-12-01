@@ -421,17 +421,23 @@ final class AdBlockStore: ObservableObject {
         var buffer: [UInt8] = []
         let reserved = expected > 0 ? Int(min(expected, adMaxSubscriptionBytes)) : 256 * 1024
         buffer.reserveCapacity(reserved)
-        var lastReported = 0
+        // 크기 상한·취소·진행률 검사는 바이트마다 하지 않고 64KB 단위로 묶어서 한다.
+        // (상한은 최대 64KB까지 넘겨 받을 수 있고, 반복이 끝난 뒤 한 번 더 확인한다.)
+        var pending = 0
         for try await byte in bytes {
             buffer.append(byte)
-            if Int64(buffer.count) > adMaxSubscriptionBytes {
-                throw SubscriptionTooLarge(limit: adMaxSubscriptionBytes, expected: expected)
-            }
-            if buffer.count - lastReported >= 64 * 1024 {
-                lastReported = buffer.count
+            pending += 1
+            if pending >= 64 * 1024 {
+                pending = 0
+                if Int64(buffer.count) > adMaxSubscriptionBytes {
+                    throw SubscriptionTooLarge(limit: adMaxSubscriptionBytes, expected: expected)
+                }
+                if Task.isCancelled { throw CancellationError() }
                 onProgress(Int64(buffer.count), expected)
             }
-            if Task.isCancelled { throw CancellationError() }
+        }
+        if Int64(buffer.count) > adMaxSubscriptionBytes {
+            throw SubscriptionTooLarge(limit: adMaxSubscriptionBytes, expected: expected)
         }
         onProgress(Int64(buffer.count), expected)
         guard let text = String(data: Data(buffer), encoding: .utf8) else {

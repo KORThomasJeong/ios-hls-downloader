@@ -7,7 +7,8 @@ struct VLCPlayerView: UIViewRepresentable {
     var headers: [String: String] = [:]
     @Binding var isPlaying: Bool
     @Binding var seekRequest: Double?
-    var onStatusChange: (String?) -> Void = { _ in }
+    /// 두 번째 인자는 오류 여부 — 번역된 문구의 접두어 비교 대신 이 값으로 판단한다.
+    var onStatusChange: (String?, Bool) -> Void = { _, _ in }
     var onProgressChange: (Double, Double) -> Void = { _, _ in }
     func makeCoordinator() -> Coordinator { Coordinator(url: url, headers: headers, onStatusChange: onStatusChange, onProgressChange: onProgressChange) }
     func makeUIView(context: Context) -> UIView {
@@ -53,13 +54,13 @@ struct VLCPlayerView: UIViewRepresentable {
         let player = VLCMediaPlayer()
         var url: URL
         var headers: [String: String]
-        let onStatusChange: (String?) -> Void
+        let onStatusChange: (String?, Bool) -> Void
         let onProgressChange: (Double, Double) -> Void
         fileprivate var lastReportedSecond = -10.0
         fileprivate var didReportPlaybackStart = false
         fileprivate var lastCommandedPlaying: Bool?
         fileprivate var lastSeekRequest: Double?
-        init(url: URL, headers: [String: String], onStatusChange: @escaping (String?) -> Void, onProgressChange: @escaping (Double, Double) -> Void) {
+        init(url: URL, headers: [String: String], onStatusChange: @escaping (String?, Bool) -> Void, onProgressChange: @escaping (Double, Double) -> Void) {
             self.url = url
             self.headers = headers
             self.onStatusChange = onStatusChange
@@ -72,11 +73,12 @@ struct VLCPlayerView: UIViewRepresentable {
             case .opening: message = String(localized: "正在连接视频源…")
             case .buffering: message = String(localized: "正在缓冲视频…")
             case .playing: message = nil
-            case .error: message = "播放失败：VLC 无法读取该视频地址。"
+            case .error: message = String(localized: "播放失败：VLC 无法读取该视频地址。")
             case .ended: message = nil
             default: message = String(localized: "正在加载视频源…")
             }
-            DispatchQueue.main.async { self.onStatusChange(message) }
+            let isError = currentState == .error
+            DispatchQueue.main.async { self.onStatusChange(message, isError) }
         }
         func mediaPlayerTimeChanged(_ notification: Notification!) {
             let position = Double(player.time.intValue) / 1000
@@ -90,7 +92,7 @@ struct VLCPlayerView: UIViewRepresentable {
                 didReportPlaybackStart = true
             }
             if position > lastReportedSecond {
-                DispatchQueue.main.async { self.onStatusChange(nil) }
+                DispatchQueue.main.async { self.onStatusChange(nil, false) }
             }
 
             guard position - lastReportedSecond >= 0.4 else { return }
