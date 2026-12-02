@@ -33,7 +33,22 @@ enum HLSDownloadError: LocalizedError {
 /// 다운로드 요청에 공통으로 붙이는 헤더 값. 액터 격리가 없는 곳(직접 파일 다운로드)에서도 쓰므로 클래스 밖에 둔다.
 enum HLSRequestDefaults {
     /// 웹뷰(모바일 Safari)와 같은 계열로 보이게 하는 고정 User-Agent.
-    static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
+    private static let fallbackUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
+    private static let userAgentLock = NSLock()
+    private static var observedUserAgent: String?
+
+    /// 다운로드 요청에 쓰는 User-Agent. 웹뷰가 실제로 보낸 값을 알게 되면 그것을 쓴다.
+    /// 쿠키(봇 검사 통과 기록 등)가 User-Agent 에 묶여 있는 서버는 값이 다르면 거부한다.
+    static var userAgent: String {
+        userAgentLock.lock(); defer { userAgentLock.unlock() }
+        return observedUserAgent ?? fallbackUserAgent
+    }
+
+    static func noteWebViewUserAgent(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("Mozilla/") else { return }
+        userAgentLock.lock(); observedUserAgent = trimmed; userAgentLock.unlock()
+    }
 
     static let segmentConcurrencyKey = "hlsSegmentConcurrency"
 
@@ -1389,8 +1404,14 @@ final class HLSDownloadManager: ObservableObject {
         applyCookies(cookies, for: url, to: &request)
         request.setValue(HLSRequestDefaults.userAgent, forHTTPHeaderField: "User-Agent")
         if let referer, let origin = HLSRequestDefaults.origin(of: referer) {
-            request.setValue(referer.absoluteString, forHTTPHeaderField: "Referer")
-            request.setValue(origin, forHTTPHeaderField: "Origin")
+            // 브라우저 기본 정책(strict-origin-when-cross-origin)과 같게 보낸다:
+            // 같은 출처면 전체 주소, 다른 출처면 출처만. Origin 은 다른 출처일 때만 붙는다.
+            if HLSRequestDefaults.origin(of: url) == origin {
+                request.setValue(referer.absoluteString, forHTTPHeaderField: "Referer")
+            } else {
+                request.setValue(origin + "/", forHTTPHeaderField: "Referer")
+                request.setValue(origin, forHTTPHeaderField: "Origin")
+            }
         }
     }
 

@@ -237,6 +237,8 @@ struct ContentView: View {
     @State private var candidatePages: [String: URL] = [:]
     /// 방금 찾은 동영상을 내려받을지 묻는 안내에 올라 있는 후보.
     @State private var candidatePrompt: URL?
+    /// 페이지 자체가 아니라 다른 사이트의 iframe(대개 광고)에서 잡힌 후보.
+    @State private var embeddedCandidates: Set<String> = []
 
     // Direct download / quality picker
     @State private var directURL = ""
@@ -861,6 +863,7 @@ struct ContentView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("清空") {
                         candidates.removeAll()
+                        embeddedCandidates.removeAll()
                         candidatePrompt = nil
                         candidateCookies.removeAll()
                         candidateMetadata.removeAll()
@@ -2407,9 +2410,14 @@ struct ContentView: View {
         }
         // iframe 플레이어가 요청한 재생목록은 그 프레임 주소가 Referer 여야 한다.
         if let page = frameURL ?? currentPageURL { candidatePages[key] = page }
+        if let frameHost = frameURL?.host?.lowercased(), let pageHost = currentPageURL?.host?.lowercased(),
+           frameHost != pageHost {
+            embeddedCandidates.insert(key)
+        } else {
+            embeddedCandidates.remove(key)
+        }
         guard !candidates.contains(where: { candidateKey($0) == key }) else { return }
         candidates.insert(url, at: 0)
-        if candidatePrompt == nil { showCandidatePrompt(url) }
         let ext = url.pathExtension.lowercased()
         let isDirectVideo = isDirectVideoResponse || ["mp4", "m4v", "mov", "webm", "mkv", "avi"].contains(ext)
         candidateMetadata[key] = isDirectVideo
@@ -2453,6 +2461,8 @@ struct ContentView: View {
                 } catch {}
                 await MainActor.run {
                     guard candidates.contains(where: { candidateKey($0) == key }) else { return }
+                    // 미리보기·광고용 짧은 영상에는 안내를 띄우지 않는다.
+                    if bytes > 20_000_000 { offerCandidatePrompt(url) }
                     if bytes > 0 {
                         candidateSizes[key] = bytes
                         let formatter = ByteCountFormatter()
@@ -2470,6 +2480,10 @@ struct ContentView: View {
             do {
                 let result = try await downloader.inspectPlaylist(url, cookies: cookies, referer: downloadReferrer(for: url))
                 guard candidates.contains(where: { candidateKey($0) == key }) else { return }
+                // 받을 수 있는 것만 안내한다: 화질 목록이 있거나, 끝이 있는(라이브가 아닌) 재생목록.
+                if !result.variants.isEmpty || (result.segmentCount > 0 && result.isEndList) {
+                    offerCandidatePrompt(url)
+                }
                 if !result.variants.isEmpty {
                     candidateMetadata[key] = String(localized: "主播放列表") + " · " + String(localized: "\(result.variants.count) 个清晰度")
                     for variant in result.variants {
@@ -2503,12 +2517,24 @@ struct ContentView: View {
         }
     }
 
-    /// 길게 눌렀을 때 안내에 올릴 후보: 화질을 고를 수 있는 주 재생목록을 우선한다.
-    private func promptForBestCandidate() {
-        let master = candidates.first {
-            (candidateMetadata[candidateKey($0)] ?? "").hasPrefix(String(localized: "主播放列表"))
+    /// 자동 안내: 페이지 자체의 동영상을 우선하고, 다른 사이트 iframe 의 것은 아무것도 없을 때만 올린다.
+    private func offerCandidatePrompt(_ url: URL) {
+        let embedded = embeddedCandidates.contains(candidateKey(url))
+        if let current = candidatePrompt {
+            let currentEmbedded = embeddedCandidates.contains(candidateKey(current))
+            guard currentEmbedded && !embedded else { return }
         }
-        if let url = master ?? candidates.first {
+        showCandidatePrompt(url)
+    }
+
+    /// 길게 눌렀을 때 안내에 올릴 후보: 페이지 자체의 것, 그중 화질을 고를 수 있는 주 재생목록을 우선한다.
+    private func promptForBestCandidate() {
+        func isMaster(_ url: URL) -> Bool {
+            (candidateMetadata[candidateKey(url)] ?? "").hasPrefix(String(localized: "主播放列表"))
+        }
+        let own = candidates.filter { !embeddedCandidates.contains(candidateKey($0)) }
+        let best = own.first(where: isMaster) ?? own.first ?? candidates.first(where: isMaster) ?? candidates.first
+        if let url = best {
             showCandidatePrompt(url)
         } else {
             showingBrowserCandidates = true

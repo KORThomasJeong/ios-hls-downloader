@@ -2060,6 +2060,9 @@ struct BrowserView: UIViewRepresentable {
                 contentController.addUserScript(WKUserScript(source: Self.videoSniffingScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
             }
             installCosmeticRules(in: contentController, coordinator: context.coordinator)
+            // 광고 차단이 꺼져 있거나 요소 규칙이 없으면 위 함수가 버전을 기록하지 않아,
+            // 화면이 갱신될 때마다 스크립트를 통째로 다시 깔고 있었다.
+            context.coordinator.appliedCosmeticVersion = adRuleEngine.ruleVersion
             AppDiagnostics.shared.log("SNIFF", "脚本更新 HLS=\(isSniffingEnabled) 普通视频=\(isVideoSniffingEnabled) 元素规则变化=\(cosmeticRulesChanged)")
             if sniffingChanged || videoSniffingChanged {
                 // 用户自己改嗅探开关：立即生效，维持原行为。
@@ -2215,6 +2218,9 @@ struct BrowserView: UIViewRepresentable {
             guard let webView else {
                 onCapture(url, [], isDirectVideo, frameURL)
                 return
+            }
+            webView.evaluateJavaScript("navigator.userAgent") { value, _ in
+                if let value = value as? String { HLSRequestDefaults.noteWebViewUserAgent(value) }
             }
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
                 DispatchQueue.main.async { self?.onCapture(url, cookies, isDirectVideo, frameURL) }
