@@ -2253,13 +2253,16 @@ struct BrowserView: UIViewRepresentable {
             }
             if message.name == "videoPress" {
                 // 동영상을 길게 눌렀다: 주소를 알 수 있으면 후보로 넣고, 위쪽에 다운로드 안내를 띄운다.
+                var pressedURL: URL?
                 if let value = message.body as? String, let url = URL(string: value),
                    ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    pressedURL = url
                     capture(url, isDirectVideo: !isHLSPlaylistURL(url), frameURL: frameURL)
                 }
                 AppDiagnostics.shared.log("SNIFF", "동영상 길게 누름")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    NotificationCenter.default.post(name: .browserVideoLongPress, object: nil)
+                    // 누른 동영상의 주소를 알면 함께 넘겨, 다른 동영상(광고 등)이 대신 올라오지 않게 한다.
+                    NotificationCenter.default.post(name: .browserVideoLongPress, object: pressedURL)
                 }
                 return
             }

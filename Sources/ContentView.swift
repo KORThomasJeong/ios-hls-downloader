@@ -239,6 +239,8 @@ struct ContentView: View {
     @State private var candidatePrompt: URL?
     /// 페이지 자체가 아니라 다른 사이트의 iframe(대개 광고)에서 잡힌 후보.
     @State private var embeddedCandidates: Set<String> = []
+    /// 끝이 없는 라이브 재생목록. 이 앱은 받을 수 없으므로 안내에 올리지 않는다.
+    @State private var liveCandidates: Set<String> = []
 
     // Direct download / quality picker
     @State private var directURL = ""
@@ -725,8 +727,8 @@ struct ContentView: View {
                     candidatePromptBanner
                         .alignmentGuide(.top) { $0[.bottom] + 8 }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: .browserVideoLongPress)) { _ in
-                    promptForBestCandidate()
+                .onReceive(NotificationCenter.default.publisher(for: .browserVideoLongPress)) { note in
+                    promptForBestCandidate(pressed: note.object as? URL)
                 }
             }
             .background(Color(uiColor: .systemBackground))
@@ -864,6 +866,7 @@ struct ContentView: View {
                     Button("清空") {
                         candidates.removeAll()
                         embeddedCandidates.removeAll()
+                        liveCandidates.removeAll()
                         candidatePrompt = nil
                         candidateCookies.removeAll()
                         candidateMetadata.removeAll()
@@ -2480,8 +2483,20 @@ struct ContentView: View {
             do {
                 let result = try await downloader.inspectPlaylist(url, cookies: cookies, referer: downloadReferrer(for: url))
                 guard candidates.contains(where: { candidateKey($0) == key }) else { return }
-                // 받을 수 있는 것만 안내한다: 화질 목록이 있거나, 끝이 있는(라이브가 아닌) 재생목록.
-                if !result.variants.isEmpty || (result.segmentCount > 0 && result.isEndList) {
+                // 받을 수 있는 것만 안내한다. 화질 목록이면 첫 화질을 열어 끝이 있는지(라이브가 아닌지) 본다.
+                var isLive = result.variants.isEmpty && result.segmentCount > 0 && !result.isEndList
+                if let firstVariant = result.variants.first,
+                   let media = try? await downloader.inspectPlaylist(firstVariant.url, cookies: cookies, referer: downloadReferrer(for: url)) {
+                    isLive = media.segmentCount > 0 && !media.isEndList
+                }
+                guard candidates.contains(where: { candidateKey($0) == key }) else { return }
+                if isLive {
+                    liveCandidates.insert(key)
+                    candidateMetadata[key] = "라이브 스트림 · 받을 수 없음"
+                    if candidatePrompt == url { candidatePrompt = nil }
+                    return
+                }
+                if !result.variants.isEmpty || result.segmentCount > 0 {
                     offerCandidatePrompt(url)
                 }
                 if !result.variants.isEmpty {
@@ -2528,12 +2543,18 @@ struct ContentView: View {
     }
 
     /// 길게 눌렀을 때 안내에 올릴 후보: 페이지 자체의 것, 그중 화질을 고를 수 있는 주 재생목록을 우선한다.
-    private func promptForBestCandidate() {
+    private func promptForBestCandidate(pressed: URL? = nil) {
         func isMaster(_ url: URL) -> Bool {
             (candidateMetadata[candidateKey(url)] ?? "").hasPrefix(String(localized: "主播放列表"))
         }
-        let own = candidates.filter { !embeddedCandidates.contains(candidateKey($0)) }
-        let best = own.first(where: isMaster) ?? own.first ?? candidates.first(where: isMaster) ?? candidates.first
+        let usable = candidates.filter { !liveCandidates.contains(candidateKey($0)) }
+        // 누른 동영상 자체의 주소를 알고 받을 수 있는 것이면 그것을 올린다.
+        if let pressed, let match = usable.first(where: { candidateKey($0) == candidateKey(pressed) }) {
+            showCandidatePrompt(match)
+            return
+        }
+        let own = usable.filter { !embeddedCandidates.contains(candidateKey($0)) }
+        let best = own.first(where: isMaster) ?? own.first ?? usable.first(where: isMaster) ?? usable.first
         if let url = best {
             showCandidatePrompt(url)
         } else {
