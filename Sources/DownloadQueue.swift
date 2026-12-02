@@ -320,6 +320,7 @@ final class DownloadQueueManager: ObservableObject {
         activeURLs.insert(item.sourceURL.absoluteString)
         item.state = .downloading
         item.errorMessage = nil
+        AppDiagnostics.shared.log("DOWNLOAD", "시작 host=\(item.sourceURL.host ?? "") 동시연결=\(HLSRequestDefaults.segmentConcurrency)")
 
         if let hls = item.hlsManager, case .hls(let url, let cookies, let fileName, let stripMarkedAds) = item.kind {
             let referer = item.hlsReferer
@@ -372,6 +373,7 @@ final class DownloadQueueManager: ObservableObject {
     }
 
     private func finishWithError(_ item: DownloadQueueItem, error: Error) {
+        AppDiagnostics.shared.log("DOWNLOAD", "실패 host=\(item.sourceURL.host ?? "") error=\(error.localizedDescription)")
         activeIDs.remove(item.id)
         activeURLs.remove(item.sourceURL.absoluteString)
         if item.state != .paused && item.state != .cancelled {

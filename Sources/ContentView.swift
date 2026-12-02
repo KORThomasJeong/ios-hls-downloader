@@ -184,6 +184,7 @@ struct ContentView: View {
     @AppStorage("browserZoomLevel") private var browserZoomLevel = 1.0
     @AppStorage("hlsSniffingEnabled") private var hlsSniffingEnabled = true
     @AppStorage("hlsDownloadStripMarkedAds") private var hlsDownloadStripMarkedAds = true
+    @AppStorage(HLSRequestDefaults.segmentConcurrencyKey) private var hlsSegmentConcurrency = 6
     @State private var pendingDeleteSourceURL: URL?
     @State private var showingDeleteSourcePrompt = false
     @AppStorage("videoSniffingEnabled") private var videoSniffingEnabled = true
@@ -802,7 +803,8 @@ struct ContentView: View {
                                         AppDiagnostics.shared.log("UI", "点击解析 HLS 候选 url=\(AppDiagnostics.safeURL(url))")
                                         let cookies = candidateCookies[candidateKey(url)] ?? []
                                         showingBrowserCandidates = false
-                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                        // 목록 시트가 완전히 닫힌 뒤에 시작해야 화질 선택 시트/오류 알림이 뜬다.
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
                                             inspect(url, cookies: cookies)
                                         }
                                     }.buttonStyle(.borderedProminent).controlSize(.small)
@@ -1695,7 +1697,7 @@ struct ContentView: View {
                     NavigationLink {
                         downloadSettingsPage
                     } label: {
-                        settingsRow(String(localized: "下载与转封装"), String(localized: "分片 6 路并发 · 输出到 App 文稿目录"), "arrow.down.circle")
+                        settingsRow(String(localized: "下载与转封装"), "조각 \(hlsSegmentConcurrency)개 동시 · 앱 안에 저장", "arrow.down.circle")
                     }
                     NavigationLink {
                         alistSettingsPage
@@ -1881,7 +1883,11 @@ struct ContentView: View {
     private var downloadSettingsPage: some View {
         List {
             Section("下载") {
-                LabeledContent("分片并发", value: String(localized: "6 路"))
+                Stepper(value: $hlsSegmentConcurrency, in: 1...6) {
+                    LabeledContent("分片并发", value: "\(hlsSegmentConcurrency)")
+                }
+                Text("한 번에 하나만 허용하는 사이트에서 받다가 끊기면 1로 낮추세요. 다음 다운로드부터 적용됩니다.")
+                    .font(.caption).foregroundStyle(.secondary)
                 LabeledContent("失败重试", value: String(localized: "最多 3 次"))
                 LabeledContent("输出位置", value: String(localized: "App 文稿目录"))
             }
@@ -2994,10 +3000,15 @@ struct ContentView: View {
                     parsedIsEndList = result.isEndList
                     selectedVariantURL = result.variants.first?.url
                     isInspecting = false
+                    AppDiagnostics.shared.log("HLS", "분석 완료 화질=\(result.variants.count) 조각=\(result.segmentCount) referer=\(referer?.host ?? "없음")")
                     if presentSheet { showingVariants = true }
                 }
             } catch {
-                await MainActor.run { isInspecting = false; errorMessage = error.localizedDescription }
+                await MainActor.run {
+                    isInspecting = false
+                    AppDiagnostics.shared.log("HLS", "분석 실패 host=\(url.host ?? "") referer=\(referer?.host ?? "없음") error=\(error.localizedDescription)")
+                    errorMessage = error.localizedDescription
+                }
             }
         }
     }
@@ -3249,6 +3260,15 @@ struct ContentView: View {
 struct AppDiagnosticsLogView: View {
     @ObservedObject private var diagnostics = AppDiagnostics.shared
     @State private var showFullLog = false
+    @State private var copyFeedback: String?
+
+    private func copyLog(maxLines: Int) {
+        let text = diagnostics.copyRecent(maxLines: maxLines)
+        UIPasteboard.general.string = text
+        let count = text.isEmpty ? 0 : text.split(separator: "\n", omittingEmptySubsequences: false).count
+        copyFeedback = count == 0 ? "복사할 로그가 없습니다" : "\(count)줄을 복사했습니다"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { copyFeedback = nil }
+    }
 
     private var previewText: String {
         let text = diagnostics.recentText
@@ -3262,9 +3282,17 @@ struct AppDiagnosticsLogView: View {
         List {
             Section {
                 Button {
-                    UIPasteboard.general.string = diagnostics.copyRecent(maxLines: 200)
+                    copyLog(maxLines: 200)
                 } label: {
                     Label("复制最近 200 行", systemImage: "doc.on.doc")
+                }
+                Button {
+                    copyLog(maxLines: 100_000)
+                } label: {
+                    Label("전체 복사", systemImage: "doc.on.doc.fill")
+                }
+                if let copyFeedback {
+                    Text(copyFeedback).font(.caption).foregroundStyle(.green)
                 }
                 ShareLink(item: diagnostics.exportURL()) {
                     Label("导出日志文件", systemImage: "square.and.arrow.up")

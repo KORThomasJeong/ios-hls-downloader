@@ -35,6 +35,14 @@ enum HLSRequestDefaults {
     /// 웹뷰(모바일 Safari)와 같은 계열로 보이게 하는 고정 User-Agent.
     static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
 
+    static let segmentConcurrencyKey = "hlsSegmentConcurrency"
+
+    /// 조각을 동시에 몇 개씩 받을지(1~6, 기본 6).
+    static var segmentConcurrency: Int {
+        let stored = UserDefaults.standard.integer(forKey: segmentConcurrencyKey)
+        return stored == 0 ? 6 : min(6, max(1, stored))
+    }
+
     /// 페이지 주소에서 Origin 헤더 값(scheme://host[:port])을 만든다. http/https가 아니면 nil.
     static func origin(of url: URL) -> String? {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
@@ -237,7 +245,8 @@ final class HLSDownloadManager: ObservableObject {
         var completed = 0
         try await withThrowingTaskGroup(of: (Int, Int).self) { group in
             var nextIndex = 0
-            let concurrency = 6
+            // 설정 › 다운로드에서 고른 동시 연결 수(1~6). 한 번에 하나만 받아 주는 사이트는 1로 둔다.
+            let concurrency = HLSRequestDefaults.segmentConcurrency
             while nextIndex < min(concurrency, total) {
                 let index = nextIndex
                 let segment = downloadSegments[index]
