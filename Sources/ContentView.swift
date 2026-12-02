@@ -234,6 +234,8 @@ struct ContentView: View {
     // 避免用户换页后再下载，文件名被当前页标题覆盖。
     @State private var candidateTitles: [String: String] = [:]
     @State private var candidatePages: [String: URL] = [:]
+    /// 방금 찾은 동영상을 내려받을지 묻는 안내에 올라 있는 후보.
+    @State private var candidatePrompt: URL?
 
     // Direct download / quality picker
     @State private var directURL = ""
@@ -715,6 +717,14 @@ struct ContentView: View {
                 .overlay(alignment: .top) {
                     Rectangle().fill(Color(uiColor: .separator).opacity(0.2)).frame(height: 0.5)
                 }
+                // 찾은 동영상 안내는 아래 도구 막대 바로 위에 띄운다.
+                .overlay(alignment: .top) {
+                    candidatePromptBanner
+                        .alignmentGuide(.top) { $0[.bottom] + 8 }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .browserVideoLongPress)) { _ in
+                    promptForBestCandidate()
+                }
             }
             .background(Color(uiColor: .systemBackground))
             .navigationBarHidden(true)
@@ -849,6 +859,7 @@ struct ContentView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("清空") {
                         candidates.removeAll()
+                        candidatePrompt = nil
                         candidateCookies.removeAll()
                         candidateMetadata.removeAll()
                         candidateSizes.removeAll()
@@ -1706,6 +1717,13 @@ struct ContentView: View {
                 } header: {
                     Text("下载")
                 }
+                Section("보안") {
+                    NavigationLink {
+                        AppLockSettingsView()
+                    } label: {
+                        settingsRow("앱 잠금", "앱을 열 때 암호 입력", "lock")
+                    }
+                }
                 Section("关于") {
                     NavigationLink {
                         AppUpdateView()
@@ -2373,7 +2391,7 @@ struct ContentView: View {
         return components.string ?? url.absoluteString
     }
 
-    private func addCandidate(_ url: URL, cookies: [HTTPCookie], isDirectVideoResponse: Bool = false) {
+    private func addCandidate(_ url: URL, cookies: [HTTPCookie], isDirectVideoResponse: Bool = false, frameURL: URL? = nil) {
         AppDiagnostics.shared.log("SNIFF", "候选进入列表回调 url=\(AppDiagnostics.safeURL(url)) direct=\(isDirectVideoResponse)")
         let key = candidateKey(url)
         candidateCookies[key] = cookies
@@ -2381,9 +2399,11 @@ struct ContentView: View {
            !sniffTitle.isEmpty {
             candidateTitles[key] = sniffTitle
         }
-        if let page = currentPageURL { candidatePages[key] = page }
+        // iframe 플레이어가 요청한 재생목록은 그 프레임 주소가 Referer 여야 한다.
+        if let page = frameURL ?? currentPageURL { candidatePages[key] = page }
         guard !candidates.contains(where: { candidateKey($0) == key }) else { return }
         candidates.insert(url, at: 0)
+        if candidatePrompt == nil { showCandidatePrompt(url) }
         let ext = url.pathExtension.lowercased()
         let isDirectVideo = isDirectVideoResponse || ["mp4", "m4v", "mov", "webm", "mkv", "avi"].contains(ext)
         candidateMetadata[key] = isDirectVideo
@@ -2467,6 +2487,68 @@ struct ContentView: View {
                     candidateMetadata[key] = String(localized: "暂时无法读取播放列表")
                 }
             }
+        }
+    }
+
+    private func showCandidatePrompt(_ url: URL) {
+        withAnimation(.easeOut(duration: 0.2)) { candidatePrompt = url }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+            if candidatePrompt == url { withAnimation { candidatePrompt = nil } }
+        }
+    }
+
+    /// 길게 눌렀을 때 안내에 올릴 후보: 화질을 고를 수 있는 주 재생목록을 우선한다.
+    private func promptForBestCandidate() {
+        let master = candidates.first {
+            (candidateMetadata[candidateKey($0)] ?? "").hasPrefix(String(localized: "主播放列表"))
+        }
+        if let url = master ?? candidates.first {
+            showCandidatePrompt(url)
+        } else {
+            showingBrowserCandidates = true
+        }
+    }
+
+    private func downloadCandidate(_ url: URL) {
+        let key = candidateKey(url)
+        let cookies = candidateCookies[key] ?? []
+        AppDiagnostics.shared.log("UI", "안내에서 다운로드 선택 url=\(AppDiagnostics.safeURL(url))")
+        candidatePrompt = nil
+        if (candidateMetadata[key] ?? "").hasPrefix(String(localized: "普通视频直链")) {
+            startDirectVideoDownload(url, cookies: cookies)
+        } else {
+            inspect(url, cookies: cookies)
+        }
+    }
+
+    @ViewBuilder
+    private var candidatePromptBanner: some View {
+        if let url = candidatePrompt {
+            HStack(spacing: 10) {
+                Image(systemName: "film").foregroundStyle(.blue)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("发现视频，要下载吗？").font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(candidateMetadata[candidateKey(url)] ?? (url.host ?? ""))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    candidatePrompt = nil
+                    showingBrowserCandidates = true
+                }
+                Spacer(minLength: 4)
+                Button("下载") { downloadCandidate(url) }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+                Button { withAnimation { candidatePrompt = nil } } label: {
+                    Image(systemName: "xmark").font(.footnote.weight(.semibold)).frame(width: 28, height: 28)
+                }
+                .foregroundStyle(.secondary)
+            }
+            .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 10)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+            .padding(.horizontal, 12)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 

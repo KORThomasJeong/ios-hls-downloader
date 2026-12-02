@@ -13,7 +13,7 @@ struct HLSDownloaderApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            AppLockGate { ContentView() }
         }
     }
 }

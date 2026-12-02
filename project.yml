@@ -24,8 +24,9 @@ targets:
       path: Support/Info.plist
       properties:
         UILaunchScreen: {}
-        UIFileSharingEnabled: true
-        LSSupportsOpeningDocumentsInPlace: true
+        # 개인 빌드: 받은 파일을 '파일' 앱이나 PC(Finder/iTunes)에서 볼 수 없게 한다.
+        UIFileSharingEnabled: false
+        LSSupportsOpeningDocumentsInPlace: false
         UIUserInterfaceStyle: Automatic
         CFBundleIconName: AppIcon
         CFBundleLocalizations:

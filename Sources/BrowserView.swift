@@ -1408,10 +1408,15 @@ struct BrowserFileDownload: Identifiable {
     let controller: BrowserController
 }
 
+extension Notification.Name {
+    /// 웹 페이지의 동영상을 길게 눌렀을 때.
+    static let browserVideoLongPress = Notification.Name("browserVideoLongPress")
+}
+
 struct BrowserView: UIViewRepresentable {
     let address: String
     @ObservedObject var controller: BrowserController
-    let onCapture: (URL, [HTTPCookie], Bool) -> Void
+    let onCapture: (URL, [HTTPCookie], Bool, URL?) -> Void
     let onAddressChange: (String) -> Void
     let onNewTab: (URL?) -> Void
     /// 主文档是文件（zip/ipa 之类）而不是网页时，交给上层弹确认框，别在标签页里渲染成乱码。
@@ -1541,6 +1546,45 @@ struct BrowserView: UIViewRepresentable {
       };
     })();
     """;
+
+    /// 동영상 위를 길게 누르면 알린다. 플레이어가 덮개 요소를 올려 두는 경우가 많아
+    /// 눌린 요소가 아니라 좌표가 동영상 영역 안인지로 판단한다.
+    private static let videoPressScript = #"""
+    (() => {
+      if (window.__videoPressInstalled) return;
+      window.__videoPressInstalled = true;
+      let timer = null, startX = 0, startY = 0;
+      const cancel = () => { if (timer) { clearTimeout(timer); timer = null; } };
+      const videoAt = (x, y) => {
+        for (const video of document.querySelectorAll('video')) {
+          const r = video.getBoundingClientRect();
+          if (r.width > 40 && r.height > 40 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return video;
+        }
+        return null;
+      };
+      document.addEventListener('touchstart', event => {
+        cancel();
+        if (event.touches.length !== 1) return;
+        const touch = event.touches[0];
+        startX = touch.clientX; startY = touch.clientY;
+        const video = videoAt(startX, startY);
+        if (!video) return;
+        timer = setTimeout(() => {
+          timer = null;
+          try {
+            const src = video.currentSrc || video.src || '';
+            window.webkit.messageHandlers.videoPress.postMessage(/^https?:/i.test(src) ? src : '');
+          } catch (_) {}
+        }, 600);
+      }, {capture: true, passive: true});
+      document.addEventListener('touchmove', event => {
+        const touch = event.touches[0];
+        if (!touch || Math.abs(touch.clientX - startX) > 10 || Math.abs(touch.clientY - startY) > 10) cancel();
+      }, {capture: true, passive: true});
+      document.addEventListener('touchend', cancel, {capture: true, passive: true});
+      document.addEventListener('touchcancel', cancel, {capture: true, passive: true});
+    })();
+    """#
 
     private static let sniffingScript = """
     (() => {
@@ -1867,6 +1911,7 @@ struct BrowserView: UIViewRepresentable {
             contentController.removeAllUserScripts()
             contentController.addUserScript(WKUserScript(source: Self.nativeMediaScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
             contentController.addUserScript(WKUserScript(source: Self.newTabScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            contentController.addUserScript(WKUserScript(source: Self.videoPressScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
             contentController.addUserScript(WKUserScript(source: Self.dplayerLayoutScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
             if isSniffingEnabled {
                 contentController.addUserScript(WKUserScript(source: Self.sniffingScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
@@ -1885,6 +1930,7 @@ struct BrowserView: UIViewRepresentable {
         let contentController = WKUserContentController()
         contentController.addUserScript(WKUserScript(source: Self.nativeMediaScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         contentController.addUserScript(WKUserScript(source: Self.newTabScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            contentController.addUserScript(WKUserScript(source: Self.videoPressScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         contentController.addUserScript(WKUserScript(source: Self.dplayerLayoutScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         if isSniffingEnabled {
             contentController.addUserScript(
@@ -1898,6 +1944,7 @@ struct BrowserView: UIViewRepresentable {
         contentController.add(WeakScriptMessageHandler(context.coordinator), name: "hls")
         contentController.add(WeakScriptMessageHandler(context.coordinator), name: "video")
         contentController.add(WeakScriptMessageHandler(context.coordinator), name: "newTab")
+        contentController.add(WeakScriptMessageHandler(context.coordinator), name: "videoPress")
         installContentRules(in: contentController, coordinator: context.coordinator, force: true)
 
         let configuration = WKWebViewConfiguration()
@@ -2005,6 +2052,7 @@ struct BrowserView: UIViewRepresentable {
             contentController.removeAllUserScripts()
             contentController.addUserScript(WKUserScript(source: Self.nativeMediaScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
             contentController.addUserScript(WKUserScript(source: Self.newTabScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            contentController.addUserScript(WKUserScript(source: Self.videoPressScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
             if isSniffingEnabled {
                 contentController.addUserScript(WKUserScript(source: Self.sniffingScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
             }
@@ -2039,7 +2087,7 @@ struct BrowserView: UIViewRepresentable {
         let controller: BrowserController
         let adRuleEngine: AdRuleEngine
         weak var webView: WKWebView?
-        var onCapture: (URL, [HTTPCookie], Bool) -> Void
+        var onCapture: (URL, [HTTPCookie], Bool, URL?) -> Void
         var onAddressChange: (String) -> Void
         var onNewTab: (URL?) -> Void
         var onFileDownload: (BrowserFileDownload) -> Void
@@ -2065,7 +2113,7 @@ struct BrowserView: UIViewRepresentable {
         init(
             controller: BrowserController,
             adRuleEngine: AdRuleEngine,
-            onCapture: @escaping (URL, [HTTPCookie], Bool) -> Void,
+            onCapture: @escaping (URL, [HTTPCookie], Bool, URL?) -> Void,
             onAddressChange: @escaping (String) -> Void,
             onNewTab: @escaping (URL?) -> Void,
             onFileDownload: @escaping (BrowserFileDownload) -> Void,
@@ -2162,14 +2210,14 @@ struct BrowserView: UIViewRepresentable {
             return false
         }
 
-        private func capture(_ url: URL, isDirectVideo: Bool) {
+        private func capture(_ url: URL, isDirectVideo: Bool, frameURL: URL? = nil) {
             AppDiagnostics.shared.log("SNIFF", "捕获\(isDirectVideo ? "普通视频" : "HLS")候选 url=\(AppDiagnostics.safeURL(url))")
             guard let webView else {
-                onCapture(url, [], isDirectVideo)
+                onCapture(url, [], isDirectVideo, frameURL)
                 return
             }
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
-                DispatchQueue.main.async { self?.onCapture(url, cookies, isDirectVideo) }
+                DispatchQueue.main.async { self?.onCapture(url, cookies, isDirectVideo, frameURL) }
             }
         }
 
@@ -2192,11 +2240,28 @@ struct BrowserView: UIViewRepresentable {
                 onNewTab(url)
                 return
             }
+            // 재생목록을 실제로 요청한 프레임의 주소. iframe 플레이어면 최상위 페이지가 아니라
+            // 이 주소가 Referer/Origin 이어야 CDN 이 받아 준다.
+            let frameURL = message.frameInfo.request.url.flatMap { candidate -> URL? in
+                ["http", "https"].contains(candidate.scheme?.lowercased() ?? "") ? candidate : nil
+            }
+            if message.name == "videoPress" {
+                // 동영상을 길게 눌렀다: 주소를 알 수 있으면 후보로 넣고, 위쪽에 다운로드 안내를 띄운다.
+                if let value = message.body as? String, let url = URL(string: value),
+                   ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    capture(url, isDirectVideo: !isHLSPlaylistURL(url), frameURL: frameURL)
+                }
+                AppDiagnostics.shared.log("SNIFF", "동영상 길게 누름")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    NotificationCenter.default.post(name: .browserVideoLongPress, object: nil)
+                }
+                return
+            }
             guard ["hls", "video"].contains(message.name),
                   let value = message.body as? String,
                   let url = URL(string: value),
                   ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
-            capture(url, isDirectVideo: message.name == "video")
+            capture(url, isDirectVideo: message.name == "video", frameURL: frameURL)
         }
 
         func webView(
