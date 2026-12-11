@@ -44,6 +44,8 @@ struct HLSPlayerScreen: View {
     var tvboxPlayback: TVBoxPlayback? = nil
     var downloadQueue: DownloadQueueManager? = nil
     var resumePosition: Double = 0
+    /// 파일 탭에서 열었을 때, 화면에 보이는 순서대로 정렬된 동영상 목록(이전/다음 파일용). 아직 쓰지 않는다.
+    var playlist: [URL] = []
     var onPlaybackProgress: ((TVBoxPlayback, Double, Double) -> Void)? = nil
     var onDownload: (() -> Void)? = nil
     let onClose: () -> Void
@@ -69,6 +71,7 @@ struct HLSPlayerScreen: View {
         tvboxPlayback: TVBoxPlayback? = nil,
         downloadQueue: DownloadQueueManager? = nil,
         resumePosition: Double = 0,
+        playlist: [URL] = [],
         onPlaybackProgress: ((TVBoxPlayback, Double, Double) -> Void)? = nil,
         onDownload: (() -> Void)? = nil,
         onClose: @escaping () -> Void
@@ -81,6 +84,7 @@ struct HLSPlayerScreen: View {
         self.tvboxPlayback = tvboxPlayback
         self.downloadQueue = downloadQueue
         self.resumePosition = resumePosition
+        self.playlist = playlist
         self.onPlaybackProgress = onPlaybackProgress
         self.onDownload = onDownload
         self.onClose = onClose
@@ -394,6 +398,8 @@ struct HLSPlayerScreen: View {
                 }
         )
         .onAppear {
+            // 뒤에 깔린 웹 페이지의 영상·소리가 같이 나오지 않게 브라우저에 알린다.
+            NotificationCenter.default.post(name: .playerDidPresent, object: nil)
             if !usesVLC { configureCurrentPlayback() }
             scheduleControlsHide()
         }

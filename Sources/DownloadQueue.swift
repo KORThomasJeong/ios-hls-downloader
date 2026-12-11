@@ -44,6 +44,11 @@ enum DownloadFileCategory: String, CaseIterable, Identifiable {
     }
 }
 
+extension Notification.Name {
+    /// 다운로드 항목 하나가 성공적으로 끝났을 때 메인 스레드에서 보낸다. object: 최종 파일 URL.
+    static let downloadDidFinishFile = Notification.Name("downloadDidFinishFile")
+}
+
 enum DownloadQueueState: String {
     case queued = "排队中"
     case downloading = "下载中"
@@ -367,6 +372,8 @@ final class DownloadQueueManager: ObservableObject {
         item.state = .completed
         item.status = item.hlsManager?.status ?? String(localized: "下载完成")
         onCompleted?(output, item.sourceURL)
+        // 자동 업로드 등 다른 기능이 받은 파일을 이어서 처리할 수 있게 알린다(이 클래스는 메인 액터).
+        NotificationCenter.default.post(name: .downloadDidFinishFile, object: output)
         notifyCompletion(item.title)
         finishBackgroundTaskIfIdle()
         pump()

@@ -1,5 +1,6 @@
 import CryptoKit
 import SwiftUI
+import UIKit
 
 /// 개인 빌드: 앱을 열 때 암호를 묻는다.
 ///
@@ -96,9 +97,14 @@ final class AppLockStore: ObservableObject {
     }
 }
 
-/// 앱 전체를 감싸는 문. 잠겨 있으면 내용 위를 완전히 덮는다.
+/// 앱 전체를 감싸는 문.
+///
+/// 잠금 화면과 앱 전환 가림막은 별도 UIWindow(windowLevel = .alert + 1)에 띄운다.
+/// 그래야 시트나 전체 화면 플레이어(fullScreenCover)가 떠 있어도 그 위까지 덮는다.
+/// 잠금 창을 아직 붙이지 못했을 때(장면을 못 찾은 첫 순간)만 이 안에서 직접 잠금 화면을 그린다.
 struct AppLockGate<Content: View>: View {
     @StateObject private var store = AppLockStore.shared
+    @StateObject private var lockWindow = AppLockWindowController.shared
     @Environment(\.scenePhase) private var scenePhase
     private let content: () -> Content
 
@@ -113,16 +119,94 @@ struct AppLockGate<Content: View>: View {
                 .allowsHitTesting(!store.isLocked)
                 .accessibilityHidden(store.isLocked)
             if store.isLocked {
-                AppLockScreen(store: store)
-                    .transition(.opacity)
-                    .zIndex(2)
-            } else if scenePhase != .active {
-                // 앱 전환 화면에 내용이 비치지 않게 가린다.
-                PrivacyCover().zIndex(1)
+                if lockWindow.isInstalled {
+                    // 잠금 창이 뜨기 직전 한 프레임에도 내용이 비치지 않게 밑에 한 겹 깐다.
+                    Color(uiColor: .systemBackground).ignoresSafeArea().zIndex(1)
+                } else {
+                    AppLockScreen(store: store)
+                        .transition(.opacity)
+                        .zIndex(2)
+                }
             }
         }
+        .onAppear { syncLockWindow(phase: scenePhase) }
         .onChange(of: scenePhase) { phase in
             if phase == .background, store.hasPasscode { store.lock() }
+            syncLockWindow(phase: phase)
+        }
+        .onChange(of: store.isLocked) { _ in syncLockWindow(phase: scenePhase) }
+    }
+
+    private func syncLockWindow(phase: ScenePhase) {
+        lockWindow.update(isLocked: store.isLocked, isSceneActive: phase == .active)
+    }
+}
+
+/// 잠금 화면 전용 창. 장면(UIWindowScene)에 붙어 모든 창 위(.alert + 1)에 뜬다.
+/// 잠겼거나 앱이 활성 상태가 아닐 때만 보이고, 그 밖에는 숨겨서 아래 화면 터치를 막지 않는다.
+@MainActor
+final class AppLockWindowController: ObservableObject {
+    static let shared = AppLockWindowController()
+
+    @Published private(set) var isSceneActive = true
+    @Published private(set) var isInstalled = false
+    private var window: UIWindow?
+
+    private init() {}
+
+    func update(isLocked: Bool, isSceneActive active: Bool) {
+        if isSceneActive != active { isSceneActive = active }
+        guard let window = installWindowIfNeeded() else { return }
+        let style = AppearanceMode.current.interfaceStyle
+        if window.overrideUserInterfaceStyle != style { window.overrideUserInterfaceStyle = style }
+        if isLocked || !active {
+            if window.isHidden { window.isHidden = false }
+            // 암호 입력 칸에 키보드가 뜨려면 이 창이 키 창이어야 한다.
+            if isLocked, !window.isKeyWindow { window.makeKey() }
+        } else if !window.isHidden {
+            window.isHidden = true
+            // 키 창을 원래 앱 창으로 돌려준다.
+            let mainWindow = window.windowScene?.windows.first(where: { candidate in
+                candidate !== window && !candidate.isHidden && candidate.windowLevel == .normal
+            })
+            mainWindow?.makeKey()
+        }
+    }
+
+    private func installWindowIfNeeded() -> UIWindow? {
+        if let window, window.windowScene != nil { return window }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else {
+            return nil
+        }
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = UIWindow.Level.alert + 1
+        window.backgroundColor = .clear
+        window.overrideUserInterfaceStyle = AppearanceMode.current.interfaceStyle
+        let host = UIHostingController(rootView: AppLockOverlay(store: AppLockStore.shared, controller: self))
+        host.view.backgroundColor = .clear
+        window.rootViewController = host
+        window.isHidden = true
+        self.window = window
+        if !isInstalled { isInstalled = true }
+        return window
+    }
+}
+
+/// 잠금 창의 내용: 잠겼으면 암호 화면, 앱이 비활성이면 가림막.
+private struct AppLockOverlay: View {
+    @ObservedObject var store: AppLockStore
+    @ObservedObject var controller: AppLockWindowController
+
+    var body: some View {
+        ZStack {
+            if store.isLocked {
+                AppLockScreen(store: store)
+                    .transition(.opacity)
+            } else if !controller.isSceneActive {
+                // 앱 전환 화면에 내용이 비치지 않게 가린다.
+                PrivacyCover()
+            }
         }
     }
 }

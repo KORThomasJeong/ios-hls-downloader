@@ -739,6 +739,21 @@ final class BrowserController: ObservableObject {
         webView.evaluateJavaScript(Self.suspendMediaScript, completionHandler: nil)
     }
 
+    /// 앱 플레이어가 열릴 때: 페이지의 video/audio 를 그냥 멈춘다.
+    /// 탭 전환과 달리 '다시 재생' 표시를 남기지 않아, 나중에 탭을 바꿔도 저절로 다시 재생되지 않는다.
+    func pauseAllMedia() {
+        guard let webView else { return }
+        webView.evaluateJavaScript(Self.pauseMediaScript, completionHandler: nil)
+    }
+
+    private static let pauseMediaScript = """
+    (() => {
+      document.querySelectorAll("video,audio").forEach(m => {
+        try { if (!m.paused) { m.pause(); } } catch (e) {}
+      });
+    })();
+    """
+
     /// 切回标签时修一次画面：WKWebView 移出窗口后内联视频的图层会丢，重新挂上常常是黑的。
     /// 这里让 video 重新出一帧，并把刚才暂停的接着播。
     func resumeMediaSurface() {

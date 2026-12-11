@@ -225,10 +225,12 @@ enum FileSortOrder: String, CaseIterable, Identifiable {
 
 // MARK: - 分组
 
+/// id 는 "today" / "yesterday" / "week" / "older" / "all" 같은 고정 키다. 개수가 들어간 제목을
+/// id 로 쓰면 파일을 지울 때마다 섹션 정체성이 바뀌어 밀어서 삭제 애니메이션 도중 앱이 죽는다.
 struct FileGroup: Identifiable {
+    let id: String
     let title: String
     let files: [URL]
-    var id: String { title }
 }
 
 // MARK: - 文件类型图标
