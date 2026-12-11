@@ -16,6 +16,10 @@ struct PlayerControlBar: View {
     let infoLine: String?
     let canPrev: Bool
     let canNext: Bool
+    /// 이전/다음 버튼 자리를 보일지. 목록 끝이면 버튼은 남기고 흐리게만 한다.
+    let showsPrevNext: Bool
+    /// 파일 목록을 넘기는 중이면 true(버튼 이름이 「이전 파일 / 다음 파일」), 회차면 false.
+    let isFilePlaylist: Bool
     let hasEpisodes: Bool
 
     let onTogglePlay: () -> Void
@@ -75,16 +79,17 @@ struct PlayerControlBar: View {
 
                 Spacer(minLength: 0)
 
-                if canPrev {
+                if showsPrevNext {
                     Button(action: onPrev) {
                         Image(systemName: "backward.end.fill")
                             .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(canPrev ? Color.white : Color.white.opacity(0.3))
                             .frame(width: 52, height: 52)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("上一集")
+                    .disabled(!canPrev)
+                    .accessibilityLabel(isFilePlaylist ? "이전 파일" : String(localized: "上一集"))
                 }
 
                 Button(action: onTogglePlay) {
@@ -97,16 +102,17 @@ struct PlayerControlBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(isPlaying ? String(localized: "暂停") : String(localized: "播放"))
 
-                if canNext {
+                if showsPrevNext {
                     Button(action: onNext) {
                         Image(systemName: "forward.end.fill")
                             .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(canNext ? Color.white : Color.white.opacity(0.3))
                             .frame(width: 52, height: 52)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("下一集")
+                    .disabled(!canNext)
+                    .accessibilityLabel(isFilePlaylist ? "다음 파일" : String(localized: "下一集"))
                 }
 
                 Spacer(minLength: 0)
