@@ -609,7 +609,7 @@ final class NASUploadManager: ObservableObject {
         guard UserDefaults.standard.bool(forKey: NASConnection.autoUploadKey) else { return }
         guard NASConnection.isConfigured else {
             AppDiagnostics.shared.log("NAS", "자동 업로드 건너뜀: NAS 설정이 비어 있음 file=\(url.lastPathComponent)")
-            router?.showToast("NAS 설정이 없어 자동 업로드를 건너뛰었습니다", duration: 4)
+            router?.showToast("NAS 설정이 없어 자동 업로드를 건너뛰었습니다", duration: 4, symbol: "externaldrive.badge.exclamationmark", target: nil)
             return
         }
         enqueue(url, automatic: true)
@@ -675,9 +675,9 @@ final class NASUploadManager: ObservableObject {
                 try? FileManager.default.removeItem(at: local)
             }
             AppDiagnostics.shared.log("NAS", "업로드 후 폰에서 삭제 file=\(name)")
-            router?.showToast("NAS에 올리고 폰에서 지웠습니다: \(name)", duration: 3)
+            router?.showToast("NAS에 올리고 폰에서 지웠습니다: \(name)", duration: 3, symbol: "externaldrive.fill", target: nil)
         } else if job.automatic {
-            router?.showToast("NAS 업로드 완료: \(name)", duration: 3)
+            router?.showToast("NAS 업로드 완료: \(name)", duration: 3, symbol: "externaldrive.fill", target: .files)
         }
     }
 
@@ -686,7 +686,7 @@ final class NASUploadManager: ObservableObject {
         let message = error.localizedDescription
         lastFailure = "\(name): \(message)"
         AppDiagnostics.shared.log("NAS", "업로드 실패 file=\(name) error=\(message)")
-        router?.showToast("NAS 업로드 실패 · \(message)", duration: 5)
+        router?.showToast("NAS 업로드 실패 · \(message)", duration: 5, symbol: "exclamationmark.triangle.fill", target: .files)
     }
 
     private func beginBackgroundTaskIfNeeded() {

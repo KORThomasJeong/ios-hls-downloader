@@ -12,6 +12,10 @@ enum AppTab: Hashable {
 struct DownloadToastMessage: Identifiable, Equatable {
     let id = UUID()
     let text: String
+    /// 앞에 붙는 SF Symbol. 기본은 다운로드 아이콘.
+    var symbol: String = "arrow.down.circle.fill"
+    /// 「查看」을 누르면 옮겨 갈 탭. nil 이면 「查看」 버튼을 숨긴다.
+    var target: AppTab? = .downloads
 }
 
 /// 화면 사이에서 같이 쓰는 상태: 지금 선택된 탭과 짧은 안내(토스트).
@@ -21,9 +25,15 @@ final class AppRouter: ObservableObject {
     @Published var selectedTab: AppTab = .browser
     @Published private(set) var toast: DownloadToastMessage?
 
-    func showToast(_ text: String, duration: TimeInterval = 2.5) {
+    /// symbol·target 을 주지 않으면 다운로드 안내(다운로드 아이콘, 「查看」 → 다운로드 탭)로 보인다.
+    func showToast(
+        _ text: String,
+        duration: TimeInterval = 2.5,
+        symbol: String = "arrow.down.circle.fill",
+        target: AppTab? = .downloads
+    ) {
         withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-            toast = DownloadToastMessage(text: text)
+            toast = DownloadToastMessage(text: text, symbol: symbol, target: target)
         }
         let token = toast?.id
         // 정해진 시간이 지나면 사라진다. 그사이 새 안내가 오면 새 것을 존중한다.

@@ -133,15 +133,15 @@ struct ContentView: View {
         AdBlockStore.shared.refreshIfNeeded(interval: interval)
     }
 
-    private func openDownloadsFromToast() {
+    private func openTabFromToast(_ tab: AppTab) {
         router.dismissToast()
-        router.selectedTab = .downloads
+        router.selectedTab = tab
     }
 
-    /// 짧은 안내 막대: 「查看」은 다운로드 탭으로 옮겨 가고, ×는 닫는다.
+    /// 짧은 안내 막대: 「查看」은 안내가 가리키는 탭(다운로드 안내면 다운로드 탭)으로 옮겨 가고, ×는 닫는다.
     private func downloadToastBanner(_ toast: DownloadToastMessage) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "arrow.down.circle.fill")
+            Image(systemName: toast.symbol)
                 .font(.system(size: 19))
                 .foregroundStyle(.blue)
                 .padding(.leading, 6)
@@ -150,14 +150,18 @@ struct ContentView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: openDownloadsFromToast) {
-                Text("查看")
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
+            if let target = toast.target {
+                Button {
+                    openTabFromToast(target)
+                } label: {
+                    Text("查看")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             Button(action: { router.dismissToast() }) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .bold))
