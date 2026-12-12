@@ -212,4 +212,17 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
 extension Notification.Name {
     /// 플레이어가 화면에 올라올 때 보낸다. 브라우저는 이걸 받고 웹 페이지의 소리·영상을 멈춘다.
     static let playerDidPresent = Notification.Name("playerDidPresent")
+    /// 플레이어가 닫힐 때 보낸다. NAS 「업로드 후 삭제」가 미뤄 둔 파일을 이때 지운다.
+    static let playerDidDismiss = Notification.Name("playerDidDismiss")
+}
+
+/// 지금 플레이어가 떠 있는지. 재생 중(또는 재생목록에 있는) 파일을 지우지 않기 위해 쓴다.
+@MainActor
+enum PlayerPresence {
+    static private(set) var isPresented = false
+    static func set(_ presented: Bool) {
+        guard isPresented != presented else { return }
+        isPresented = presented
+        NotificationCenter.default.post(name: presented ? .playerDidPresent : .playerDidDismiss, object: nil)
+    }
 }

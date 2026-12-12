@@ -535,6 +535,9 @@ final class NASUploadManager: ObservableObject {
     private weak var router: AppRouter?
     /// 앱이 살아 있는 동안 계속 듣는다(@StateObject 로 한 번만 만들어진다).
     private var downloadObserver: NSObjectProtocol?
+    private var playerDismissObserver: NSObjectProtocol?
+    /// 플레이어가 떠 있는 동안 업로드가 끝나 지우기를 미룬 파일들. 플레이어가 닫히면 지운다.
+    private var deferredDeletes: [URL] = []
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     /// 백그라운드 시간이 끝나 멈췄을 때. 앱이 다시 활성화되면 이어서 올린다.
     private var pausedForBackground = false
@@ -551,6 +554,13 @@ final class NASUploadManager: ObservableObject {
         ) { [weak self] note in
             guard let url = note.object as? URL else { return }
             Task { @MainActor in self?.handleFinishedDownload(url) }
+        }
+        playerDismissObserver = NotificationCenter.default.addObserver(
+            forName: .playerDidDismiss,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.flushDeferredDeletes() }
         }
     }
 
@@ -667,7 +677,14 @@ final class NASUploadManager: ObservableObject {
         localFiles?.markUploaded(local)
         let name = local.lastPathComponent
         // 서버가 성공을 확인한 뒤에만, 그리고 설정이 켜져 있을 때만 폰에서 지운다.
-        if UserDefaults.standard.bool(forKey: NASConnection.deleteAfterUploadKey) {
+        if UserDefaults.standard.bool(forKey: NASConnection.deleteAfterUploadKey), PlayerPresence.isPresented {
+            // 재생 중이거나 재생목록에 있을 수 있으니 플레이어가 닫힌 뒤에 지운다.
+            if !deferredDeletes.contains(where: { Self.isSameFile($0, local) }) { deferredDeletes.append(local) }
+            AppDiagnostics.shared.log("NAS", "업로드 후 삭제를 플레이어 닫힐 때까지 미룸 file=\(name)")
+            if job.automatic {
+                router?.showToast("NAS 업로드 완료: \(name)", duration: 3, symbol: "externaldrive.fill", target: .files)
+            }
+        } else if UserDefaults.standard.bool(forKey: NASConnection.deleteAfterUploadKey) {
             NotificationCenter.default.post(name: .nasUploadWillRemoveLocalFile, object: local)
             if let localFiles {
                 withAnimation { localFiles.delete([local]) }
@@ -679,6 +696,22 @@ final class NASUploadManager: ObservableObject {
         } else if job.automatic {
             router?.showToast("NAS 업로드 완료: \(name)", duration: 3, symbol: "externaldrive.fill", target: .files)
         }
+    }
+
+    private func flushDeferredDeletes() {
+        guard !deferredDeletes.isEmpty else { return }
+        let targets = deferredDeletes
+        deferredDeletes.removeAll()
+        for url in targets {
+            NotificationCenter.default.post(name: .nasUploadWillRemoveLocalFile, object: url)
+        }
+        if let localFiles {
+            withAnimation { localFiles.delete(targets) }
+        } else {
+            for url in targets { try? FileManager.default.removeItem(at: url) }
+        }
+        AppDiagnostics.shared.log("NAS", "미뤄 둔 업로드 후 삭제 \(targets.count)개 처리")
+        router?.showToast("NAS에 올린 파일 \(targets.count)개를 폰에서 지웠습니다", duration: 3, symbol: "externaldrive.fill", target: nil)
     }
 
     private func handleFailure(_ job: NASUploadJob, error: Error) {

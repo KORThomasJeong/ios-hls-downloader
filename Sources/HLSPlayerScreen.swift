@@ -152,6 +152,8 @@ struct HLSPlayerScreen: View {
     @State private var seekStartPosition: Double = 0
     /// 좌우로 이만큼(pt) 밀어야 넘긴다. 짧게 튕기면 예상 이동 거리로 판단한다.
     private static let swipeSkipDistance: CGFloat = 48
+    /// 이보다 길게 끌면 「넘기기」가 아니라 「위치 옮기기」(화면 폭 ≈ ±180초)로 바뀐다.
+    private static let scrubDistance: CGFloat = 120
     @State private var brightnessStart: CGFloat = 1
     @State private var volumeStart: Float = 0
     @State private var gestureHUD: PlayerGestureHUD?
@@ -409,7 +411,7 @@ struct HLSPlayerScreen: View {
         )
         .onAppear {
             // 뒤에 깔린 웹 페이지의 영상·소리가 같이 나오지 않게 브라우저에 알린다.
-            NotificationCenter.default.post(name: .playerDidPresent, object: nil)
+            PlayerPresence.set(true)
             MemoryDiagnostics.log("player.open \(currentURL.lastPathComponent)")
             if !usesVLC { configureCurrentPlayback() }
             scheduleControlsHide()
@@ -453,6 +455,7 @@ struct HLSPlayerScreen: View {
             }
         }
         .onDisappear {
+            PlayerPresence.set(false)
             requestOrientation(.automatic)
             itemObservation = nil
             timeControlObservation = nil
@@ -568,9 +571,19 @@ struct HLSPlayerScreen: View {
 
         switch dragAxis {
         case .skip:
-            // 밀고 있는 동안은 넘길 방향만 미리 보여 준다. 실제로는 손을 뗄 때 한 번만 넘긴다.
+            // 짧게 밀면 설정한 초만큼 넘기기, 길게 끌면 위치 옮기기. 실제 이동은 손을 뗄 때 한 번만.
             guard abs(dx) >= Self.swipeSkipDistance else {
                 gestureHUD = nil
+                return
+            }
+            if abs(dx) >= Self.scrubDistance {
+                let target = scrubTarget(for: dx)
+                gestureHUD = PlayerGestureHUD(
+                    symbol: target >= seekStartPosition ? "forward.fill" : "backward.fill",
+                    title: formattedPlaybackTime(target),
+                    detail: "\(target >= seekStartPosition ? "+" : "-")\(Int(abs(target - seekStartPosition).rounded()))초",
+                    progress: currentDuration > 0 ? target / currentDuration : nil
+                )
                 return
             }
             let delta = dx > 0 ? Double(skipSeconds) : -Double(skipSeconds)
@@ -606,6 +619,12 @@ struct HLSPlayerScreen: View {
             return
         }
         let dx = value.translation.width
+        if abs(dx) >= Self.scrubDistance {
+            withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
+            jump(by: scrubTarget(for: dx) - currentPosition)
+            scheduleHUDClear()
+            return
+        }
         let predicted = value.predictedEndTranslation.width
         // 충분히 밀었거나, 짧아도 같은 방향으로 세게 튕겼으면 넘긴다.
         let isSwipe = abs(dx) >= Self.swipeSkipDistance ||
@@ -630,6 +649,14 @@ struct HLSPlayerScreen: View {
             detail: "\(formattedPlaybackTime(start)) → \(formattedPlaybackTime(target))",
             progress: total > 0 ? target / total : nil
         )
+    }
+
+    /// 길게 끌기: 넘기기 구간을 뺀 나머지 거리를 화면 폭 ≈ ±180초로 환산한다.
+    private func scrubTarget(for dx: CGFloat) -> Double {
+        let span = max(windowWidth, 1)
+        let extra = abs(dx) - Self.scrubDistance
+        let seconds = Double(extra / span) * 180 + Double(skipSeconds)
+        return clampedSeekTarget(seekStartPosition + (dx > 0 ? seconds : -seconds))
     }
 
     private func clampedSeekTarget(_ target: Double) -> Double {
