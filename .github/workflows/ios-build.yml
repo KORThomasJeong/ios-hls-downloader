@@ -39,6 +39,12 @@ jobs:
           xcodebuild -version
 
       - name: Install build tools
+        # brew 자동 업데이트에서 30분 넘게 멈춘 적이 있어 업데이트를 끄고 시간 제한을 둔다.
+        timeout-minutes: 10
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
           set -euo pipefail
           brew install xcodegen librsvg
