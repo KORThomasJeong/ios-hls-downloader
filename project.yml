@@ -24,7 +24,9 @@ targets:
       - path: Assets.xcassets
     dependencies:
       - package: VLCKit
+      # AMSMB2 는 동적 프레임워크라 앱 안에 넣지 않으면 실행하자마자 꺼진다.
       - package: AMSMB2
+        embed: true
     info:
       path: Support/Info.plist
       properties:

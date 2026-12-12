@@ -103,6 +103,31 @@ jobs:
           test -d "$APP_PATH"
           echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
 
+      - name: Verify embedded frameworks
+        # 실행 파일이 @rpath 로 찾는 프레임워크가 앱의 Frameworks 에 모두 있어야 한다.
+        # 빠진 게 있으면 실행하자마자 꺼지므로, 빌드 산출물에서 채워 넣고 그래도 없으면 실패시킨다.
+        run: |
+          set -euo pipefail
+          BIN="$APP_PATH/HLSDownloader"
+          PRODUCTS="$DERIVED_DATA/Build/Products/Release-iphoneos"
+          mkdir -p "$APP_PATH/Frameworks"
+          otool -L "$BIN"
+          for dep in $(otool -L "$BIN" | awk '/@rpath\// {print $1}'); do
+            fw="${dep#@rpath/}"
+            fw="${fw%%/*}"
+            if [ ! -e "$APP_PATH/Frameworks/$fw" ]; then
+              src="$(find "$PRODUCTS" -maxdepth 3 -type d -name "$fw" -not -path "*/HLSDownloader.app/*" | head -n 1)"
+              if [ -z "$src" ]; then
+                echo "::error::$fw is required by the app but was not built or embedded"
+                exit 1
+              fi
+              echo "Embedding missing $fw from $src"
+              cp -R "$src" "$APP_PATH/Frameworks/"
+            fi
+            test -e "$APP_PATH/Frameworks/$fw"
+          done
+          ls -la "$APP_PATH/Frameworks"
+
       - name: Verify Info.plist and app icon
         run: |
           set -euo pipefail
