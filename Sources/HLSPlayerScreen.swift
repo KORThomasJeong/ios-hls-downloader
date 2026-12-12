@@ -4,6 +4,7 @@ import UIKit
 import CoreMedia
 import AVFoundation
 import MediaPlayer
+import Combine
 
 /// 手势操作时屏幕中央的实时提示：滑动距离、目标时间、当前亮度/音量。
 private struct PlayerGestureHUD: Equatable {
@@ -44,7 +45,7 @@ struct HLSPlayerScreen: View {
     var tvboxPlayback: TVBoxPlayback? = nil
     var downloadQueue: DownloadQueueManager? = nil
     var resumePosition: Double = 0
-    /// 파일 탭에서 열었을 때, 화면에 보이는 순서대로 정렬된 동영상 목록(이전/다음 파일용). 아직 쓰지 않는다.
+    /// 파일 탭에서 열었을 때, 화면에 보이는 순서대로 정렬된 동영상 목록(이전/다음 파일·연속 재생용).
     var playlist: [URL] = []
     var onPlaybackProgress: ((TVBoxPlayback, Double, Double) -> Void)? = nil
     var onDownload: (() -> Void)? = nil
@@ -61,6 +62,10 @@ struct HLSPlayerScreen: View {
     @AppStorage("hlsStripMarkedAds") private var stripMarkedAds = true
     @AppStorage("hlsDownloadStripMarkedAds") private var stripAdsOnDownload = true
     @AppStorage("hlsDeleteSourceAfterDownload") private var deleteSourceAfterDownload = true
+    @AppStorage(PlayerPreferences.autoPlayNextKey) private var autoPlayNext = true
+    @AppStorage(PlayerPreferences.skipSecondsKey) private var skipSeconds = PlayerPreferences.defaultSkipSeconds
+    /// 지금 재생 중인 로컬/직접 주소. 처음엔 `url`, 이전/다음 파일로 넘기면 바뀐다(TVBox 는 activePlayback 이 우선).
+    @State private var localURL: URL
 
     init(
         url: URL,
@@ -90,6 +95,7 @@ struct HLSPlayerScreen: View {
         self.onClose = onClose
         _activePlayback = State(initialValue: tvboxPlayback)
         _resumePositionState = State(initialValue: resumePosition)
+        _localURL = State(initialValue: url)
     }
 
     private var currentURL: URL {
@@ -98,9 +104,9 @@ struct HLSPlayerScreen: View {
            let filteredPlaylistURL {
             return filteredPlaylistURL
         }
-        return activePlayback?.url ?? url
+        return activePlayback?.url ?? localURL
     }
-    private var currentTitle: String { activePlayback?.videoTitle ?? title ?? displayName }
+    private var currentTitle: String { activePlayback?.videoTitle ?? displayName }
     private var currentSubtitle: String {
         if let activePlayback { return "\(activePlayback.sourceName) · \(activePlayback.episodeName)" }
         return subtitle ?? (usesVLC ? String(localized: "VLC 播放") : String(localized: "正在播放"))
@@ -140,12 +146,12 @@ struct HLSPlayerScreen: View {
     @State private var pendingTapTask: Task<Void, Never>?
     @State private var lastDoubleTapDate = Date.distantPast
     @State private var hideControlsTask: Task<Void, Never>?
-    @State private var seekFeedback: String?
-    /// 手势方向：一次拖动只做一件事，避免中途在亮度/音量/进度之间跳。
-    private enum DragAxis { case none, seek, brightness, volume }
+    /// 手势方向：一次拖动只做一件事，避免中途在亮度/音量/넘기기 之间跳。
+    private enum DragAxis { case none, skip, brightness, volume }
     @State private var dragAxis: DragAxis = .none
     @State private var seekStartPosition: Double = 0
-    @State private var seekPreviewTarget: Double = 0
+    /// 좌우로 이만큼(pt) 밀어야 넘긴다. 짧게 튕기면 예상 이동 거리로 판단한다.
+    private static let swipeSkipDistance: CGFloat = 48
     @State private var brightnessStart: CGFloat = 1
     @State private var volumeStart: Float = 0
     @State private var gestureHUD: PlayerGestureHUD?
@@ -154,12 +160,19 @@ struct HLSPlayerScreen: View {
     @State private var avIsPlaying = true
     @State private var playbackInfoText: String?
 
+    /// AVFoundation 이 못 여는 컨테이너는 VLC 로 튼다. 받은 .ts 도 MP4 로 바꾸지 않고 여기서 바로 재생한다.
+    private static let vlcExtensions: Set<String> = [
+        "ts", "m2ts", "mts", "mkv", "avi", "webm", "flv", "f4v", "wmv", "asf",
+        "rm", "rmvb", "mpg", "mpeg", "vob", "ogv", "3gp"
+    ]
+
     private var usesVLC: Bool {
-        ["ts", "mkv", "avi", "webm"].contains(currentURL.pathExtension.lowercased())
+        Self.vlcExtensions.contains(currentURL.pathExtension.lowercased())
     }
 
     private var displayName: String {
-        if let title, !title.isEmpty { return title }
+        // 넘겨받은 제목은 처음 연 항목에만 맞다. 다음 파일로 넘기면 파일 이름을 쓴다.
+        if localURL == url, let title, !title.isEmpty { return title }
         let name = currentURL.deletingPathExtension().lastPathComponent
         return name.isEmpty ? String(localized: "正在播放") : name
     }
@@ -180,6 +193,8 @@ struct HLSPlayerScreen: View {
                             lastPersistedPlaybackPosition = position
                             onPlaybackProgress?(activePlayback, position, duration)
                         }
+                    }, onEnded: {
+                        handlePlaybackEnded()
                     })
                     .id(currentURL.absoluteString)
                 } else {
@@ -190,7 +205,7 @@ struct HLSPlayerScreen: View {
             .scaleEffect(fillScreen ? 1.12 : 1)
             .clipped()
             .ignoresSafeArea()
-            // 单击：延时 230ms 再切控制层，给双击让路；双击左/右半屏退 / 进 10 秒。
+            // 单击：延时 230ms 再切控制层，给双击让路；双击左/右半屏按设置的秒数退 / 进。
             .simultaneousGesture(
                 SpatialTapGesture(count: 1)
                     .onEnded { _ in
@@ -212,7 +227,8 @@ struct HLSPlayerScreen: View {
                         pendingTapTask = nil
                         lastDoubleTapDate = Date()
                         withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
-                        jump(by: value.location.x < windowWidth / 2 ? -10 : 10)
+                        let step = Double(skipSeconds)
+                        jump(by: value.location.x < windowWidth / 2 ? -step : step)
                     }
             )
             .simultaneousGesture(
@@ -274,10 +290,12 @@ struct HLSPlayerScreen: View {
                         infoLine: usesVLC ? nil : playbackInfoText,
                         canPrev: canPlayPrev,
                         canNext: canPlayNext,
+                        showsPrevNext: playlistIndex != nil || canPlayPrev || canPlayNext,
+                        isFilePlaylist: playlistIndex != nil,
                         hasEpisodes: activePlayback != nil,
                         onTogglePlay: togglePlayback,
-                        onPrev: { playRelativeEpisode(-1) },
-                        onNext: { playRelativeEpisode(1) },
+                        onPrev: { playRelative(-1) },
+                        onNext: { playRelative(1) },
                         onSeek: { target in
                             seek(to: target)
                             scheduleControlsHide()
@@ -351,15 +369,7 @@ struct HLSPlayerScreen: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let seekFeedback {
-                Text(seekFeedback)
-                    .font(.headline.monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 11)
-                    .background(.black.opacity(0.76), in: Capsule())
-                    .padding(.bottom, feedbackBottomInset)
-            } else if let downloadFeedback {
+            if let downloadFeedback {
                 Text(downloadFeedback)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.white)
@@ -400,24 +410,37 @@ struct HLSPlayerScreen: View {
         .onAppear {
             // 뒤에 깔린 웹 페이지의 영상·소리가 같이 나오지 않게 브라우저에 알린다.
             NotificationCenter.default.post(name: .playerDidPresent, object: nil)
+            MemoryDiagnostics.log("player.open \(currentURL.lastPathComponent)")
             if !usesVLC { configureCurrentPlayback() }
             scheduleControlsHide()
+        }
+        // AVPlayer 쪽 끝 감지. 지금 항목이 끝난 것만 본다(바꾸기 전 항목의 늦은 알림은 버린다).
+        .onReceive(
+            NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)
+                .receive(on: DispatchQueue.main)
+        ) { note in
+            guard !usesVLC,
+                  let item = note.object as? AVPlayerItem,
+                  let current = player?.currentItem,
+                  item === current else { return }
+            handlePlaybackEnded()
         }
         .onChange(of: stripMarkedAds) { _ in
             adFilterFailedSourceURL = nil
             if activePlayback != nil { configureCurrentPlayback() }
         }
-        .onChange(of: currentURL) { _ in
+        .onChange(of: currentURL) { newURL in
+            MemoryDiagnostics.log("player.open \(newURL.lastPathComponent)")
             playerErrorMessage = nil
             vlcStatusMessage = String(localized: "正在连接视频源…")
             vlcIsPlaying = true
             vlcSeekRequest = nil
             downloadFeedback = nil
             playbackInfoText = nil
+            lastKnownPlaybackPosition = 0
+            lastKnownPlaybackDuration = 0
+            lastPersistedPlaybackPosition = 0
             if usesVLC {
-                lastKnownPlaybackPosition = 0
-                lastKnownPlaybackDuration = 0
-                lastPersistedPlaybackPosition = 0
                 if let periodicTimeObserver, let player { player.removeTimeObserver(periodicTimeObserver) }
                 periodicTimeObserver = nil
                 player?.pause()
@@ -516,7 +539,7 @@ struct HLSPlayerScreen: View {
         .accessibilityLabel("更多")
     }
 
-    /// 一次拖动只认一个方向：横滑调进度，左半屏竖滑调亮度、右半屏竖滑调音量。
+    /// 一次拖动只认一个方向：좌우로 밀면 설정한 초만큼 넘기기，左半屏竖滑调亮度、右半屏竖滑调音量。
     private func handlePlayerDrag(_ value: DragGesture.Value) {
         guard !isLocked else { return }
         pendingTapTask?.cancel()
@@ -528,9 +551,8 @@ struct HLSPlayerScreen: View {
             guard value.startLocation.y >= 110 else { return }
             guard max(abs(dx), abs(dy)) > 14 else { return }
             if abs(dx) > abs(dy) * 1.2 {
-                dragAxis = .seek
+                dragAxis = .skip
                 seekStartPosition = currentPosition
-                seekPreviewTarget = currentPosition
             } else if abs(dy) > abs(dx) * 1.2 {
                 if value.startLocation.x < windowWidth / 2 {
                     dragAxis = .brightness
@@ -545,23 +567,14 @@ struct HLSPlayerScreen: View {
         }
 
         switch dragAxis {
-        case .seek:
-            let span = max(windowWidth, 1)
-            // 横滑一整屏宽 ≈ ±180 秒，短距离拖动也能精确到 1-2 秒。
-            let offset = Double(dx / span) * 180
-            let total = max(lastKnownPlaybackDuration, 0)
-            var target = seekStartPosition + offset
-            target = max(target, 0)
-            if total > 0 { target = min(target, total) }
-            seekPreviewTarget = target
-            let moved = abs(target - seekStartPosition)
-            let signed = target >= seekStartPosition ? "+" : "−"
-            gestureHUD = PlayerGestureHUD(
-                symbol: target >= seekStartPosition ? "goforward" : "gobackward",
-                title: "\(signed)\(formattedPlaybackTime(moved))",
-                detail: "\(formattedPlaybackTime(seekStartPosition)) → \(formattedPlaybackTime(target))",
-                progress: total > 0 ? target / total : nil
-            )
+        case .skip:
+            // 밀고 있는 동안은 넘길 방향만 미리 보여 준다. 실제로는 손을 뗄 때 한 번만 넘긴다.
+            guard abs(dx) >= Self.swipeSkipDistance else {
+                gestureHUD = nil
+                return
+            }
+            let delta = dx > 0 ? Double(skipSeconds) : -Double(skipSeconds)
+            gestureHUD = skipHUD(delta: delta, from: seekStartPosition, to: clampedSeekTarget(seekStartPosition + delta))
         case .brightness:
             let next = min(max(brightnessStart - dy / 260, 0.02), 1)
             UIScreen.main.brightness = next
@@ -588,12 +601,40 @@ struct HLSPlayerScreen: View {
     private func finishPlayerDrag(_ value: DragGesture.Value) {
         let axis = dragAxis
         dragAxis = .none
-        defer { scheduleHUDClear() }
-        guard axis == .seek else { return }
-        // 松手才真正跳转，拖动过程只更新提示，避免反复 seek 造成卡顿。
-        _ = seek(to: seekPreviewTarget)
+        guard axis == .skip else {
+            scheduleHUDClear()
+            return
+        }
+        let dx = value.translation.width
+        let predicted = value.predictedEndTranslation.width
+        // 충분히 밀었거나, 짧아도 같은 방향으로 세게 튕겼으면 넘긴다.
+        let isSwipe = abs(dx) >= Self.swipeSkipDistance ||
+            (abs(predicted) >= Self.swipeSkipDistance * 2 && (predicted > 0) == (dx > 0))
+        guard isSwipe, dx != 0 else {
+            hudClearTask?.cancel()
+            withAnimation(.easeOut(duration: 0.15)) { gestureHUD = nil }
+            if controlsVisible { scheduleControlsHide() }
+            return
+        }
+        let step = Double(skipSeconds)
         withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
-        scheduleControlsHide()
+        jump(by: dx > 0 ? step : -step)
+    }
+
+    /// 넘기기(두 번 탭·밀기) 때 가운데에 잠깐 뜨는 「+10초 / -10초」.
+    private func skipHUD(delta: Double, from start: Double, to target: Double) -> PlayerGestureHUD {
+        let total = currentDuration
+        return PlayerGestureHUD(
+            symbol: delta >= 0 ? "goforward" : "gobackward",
+            title: "\(delta >= 0 ? "+" : "-")\(Int(abs(delta).rounded()))초",
+            detail: "\(formattedPlaybackTime(start)) → \(formattedPlaybackTime(target))",
+            progress: total > 0 ? target / total : nil
+        )
+    }
+
+    private func clampedSeekTarget(_ target: Double) -> Double {
+        let limit = currentDuration
+        return limit > 0 ? min(max(0, target), limit) : max(0, target)
     }
 
     private func scheduleHUDClear() {
@@ -815,6 +856,8 @@ struct HLSPlayerScreen: View {
         lastKnownPlaybackPosition = 0
         lastKnownPlaybackDuration = 0
         lastPersistedPlaybackPosition = 0
+        vlcSeekRequest = nil
+        vlcIsPlaying = true
         activePlayback = TVBoxPlayback(
             videoTitle: playback.videoTitle,
             sourceName: source.name,
@@ -1021,11 +1064,12 @@ struct HLSPlayerScreen: View {
                 forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
                 queue: .main
             ) { time in
-                guard let activePlayback,
-                      time.seconds.isFinite, time.seconds >= 0 else { return }
+                guard time.seconds.isFinite, time.seconds >= 0 else { return }
                 let duration = player.currentItem?.duration.seconds ?? 0
                 lastKnownPlaybackPosition = time.seconds
                 lastKnownPlaybackDuration = duration.isFinite ? duration : 0
+                // 진행 저장은 TVBox 회차만. 로컬 파일·브라우저 영상은 위치 표시만 갱신한다.
+                guard let activePlayback else { return }
                 if time.seconds - lastPersistedPlaybackPosition >= 10 {
                     lastPersistedPlaybackPosition = time.seconds
                     onPlaybackProgress?(activePlayback, time.seconds, lastKnownPlaybackDuration)
@@ -1226,6 +1270,11 @@ struct HLSPlayerScreen: View {
             player?.pause()
             avIsPlaying = false
         } else {
+            // 끝까지 본 뒤 다시 누르면 처음부터.
+            let duration = currentDuration
+            if duration > 0, currentPosition >= duration - 0.5 {
+                seek(to: 0)
+            }
             player?.play()
             avIsPlaying = true
         }
@@ -1246,8 +1295,7 @@ struct HLSPlayerScreen: View {
 
     @discardableResult
     private func seek(to target: Double) -> Double {
-        let limit = currentDuration
-        let clamped = limit > 0 ? min(max(0, target), limit) : max(0, target)
+        let clamped = clampedSeekTarget(target)
         if usesVLC {
             vlcSeekRequest = clamped
             lastKnownPlaybackPosition = clamped
@@ -1259,10 +1307,12 @@ struct HLSPlayerScreen: View {
     }
 
     private func jump(by delta: Double) {
-        let target = seek(to: currentPosition + delta)
-        seekFeedback = "\(delta >= 0 ? "+" : "−")\(formattedPlaybackTime(abs(delta)))  ·  \(formattedPlaybackTime(target))"
+        let start = currentPosition
+        let target = seek(to: start + delta)
+        hudClearTask?.cancel()
+        gestureHUD = skipHUD(delta: delta, from: start, to: target)
+        scheduleHUDClear()
         scheduleControlsHide()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { seekFeedback = nil }
     }
 
     private func rateText(_ value: Double) -> String {
@@ -1280,14 +1330,65 @@ struct HLSPlayerScreen: View {
         return (source, index)
     }
 
+    /// 파일 목록(2개 이상)에서 지금 항목의 위치. TVBox 회차 재생이거나 목록이 없으면 nil.
+    private var playlistIndex: Int? {
+        guard activePlayback == nil, playlist.count > 1 else { return nil }
+        if let index = playlist.firstIndex(of: localURL) { return index }
+        let path = localURL.standardizedFileURL.path
+        return playlist.firstIndex { $0.standardizedFileURL.path == path }
+    }
+
     private var canPlayPrev: Bool {
-        guard let context = currentEpisodeContext else { return false }
-        return context.index > 0
+        if let context = currentEpisodeContext { return context.index > 0 }
+        if let index = playlistIndex { return index > 0 }
+        return false
     }
 
     private var canPlayNext: Bool {
-        guard let context = currentEpisodeContext else { return false }
-        return context.index + 1 < context.source.episodes.count
+        if let context = currentEpisodeContext { return context.index + 1 < context.source.episodes.count }
+        if let index = playlistIndex { return index + 1 < playlist.count }
+        return false
+    }
+
+    /// 이전/다음: TVBox 면 회차, 파일 탭에서 열었으면 파일 목록을 넘긴다.
+    private func playRelative(_ offset: Int) {
+        if currentEpisodeContext != nil {
+            playRelativeEpisode(offset)
+            return
+        }
+        guard let index = playlistIndex else { return }
+        let target = index + offset
+        guard playlist.indices.contains(target) else { return }
+        selectPlaylistItem(playlist[target])
+    }
+
+    /// 같은 화면에서 재생 항목만 바꾼다. 실제 교체(AVPlayer 항목 교체 / VLC 뷰 다시 만들기)는
+    /// onChange(of: currentURL) 가 맡는다. 이전 VLC 뷰는 dismantle 에서 멈추고 놓아준다.
+    private func selectPlaylistItem(_ next: URL) {
+        guard next != localURL else { return }
+        AppDiagnostics.shared.log("PLAYER", "파일 목록에서 넘김：\(next.lastPathComponent)")
+        resumeAppliedURL = ""
+        resumePositionState = 0
+        lastKnownPlaybackPosition = 0
+        lastKnownPlaybackDuration = 0
+        lastPersistedPlaybackPosition = 0
+        // 새 VLC 뷰가 처음 그려질 때 이전 항목의 이동 요청을 받지 않게 같이 비운다.
+        vlcSeekRequest = nil
+        vlcIsPlaying = true
+        localURL = next
+        scheduleControlsHide()
+    }
+
+    /// 끝까지 재생했을 때(AVPlayer·VLC 공통). 연속 재생이 켜져 있고 다음 항목이 있으면 넘긴다.
+    private func handlePlaybackEnded() {
+        AppDiagnostics.shared.log("PLAYER", "재생 끝：\(currentURL.lastPathComponent)")
+        if autoPlayNext && canPlayNext {
+            playRelative(1)
+            return
+        }
+        if usesVLC { vlcIsPlaying = false } else { avIsPlaying = false }
+        hideControlsTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
     }
 
     private func playRelativeEpisode(_ offset: Int) {
@@ -1381,6 +1482,8 @@ struct HLSPlayerScreen: View {
         requestOrientation(.automatic)
         hideControlsTask?.cancel()
         player?.pause()
+        // VLC 는 닫히는 애니메이션 동안에도 소리가 나지 않게 먼저 멈춘다(실제 해제는 dismantle).
+        vlcIsPlaying = false
         onClose()
     }
 }

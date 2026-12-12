@@ -10,7 +10,9 @@ struct VLCPlayerView: UIViewRepresentable {
     /// 두 번째 인자는 오류 여부 — 번역된 문구의 접두어 비교 대신 이 값으로 판단한다.
     var onStatusChange: (String?, Bool) -> Void = { _, _ in }
     var onProgressChange: (Double, Double) -> Void = { _, _ in }
-    func makeCoordinator() -> Coordinator { Coordinator(url: url, headers: headers, onStatusChange: onStatusChange, onProgressChange: onProgressChange) }
+    /// 끝까지 재생했을 때 한 번 부른다(연속 재생용).
+    var onEnded: () -> Void = {}
+    func makeCoordinator() -> Coordinator { Coordinator(url: url, headers: headers, onStatusChange: onStatusChange, onProgressChange: onProgressChange, onEnded: onEnded) }
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         let audioSession = AVAudioSession.sharedInstance()
@@ -30,6 +32,7 @@ struct VLCPlayerView: UIViewRepresentable {
             coordinator.url = url
             coordinator.didReportPlaybackStart = false
             coordinator.lastReportedSecond = -10
+            coordinator.lastKnownDuration = 0
             coordinator.player.media = coordinator.makeMedia(url: url)
             coordinator.player.play()
             coordinator.lastCommandedPlaying = true
@@ -47,6 +50,9 @@ struct VLCPlayerView: UIViewRepresentable {
         }
     }
     static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+        // 파일을 바꾸거나 닫을 때: 늦게 도착하는 상태 알림이 새 화면을 덮어쓰지 않게 먼저 끊고 멈춘다.
+        coordinator.isActive = false
+        coordinator.player.delegate = nil
         coordinator.player.stop()
         coordinator.player.drawable = nil
     }
@@ -56,34 +62,68 @@ struct VLCPlayerView: UIViewRepresentable {
         var headers: [String: String]
         let onStatusChange: (String?, Bool) -> Void
         let onProgressChange: (Double, Double) -> Void
+        let onEnded: () -> Void
+        /// dismantle 뒤에는 false. 그 뒤로 오는 콜백은 버린다.
+        fileprivate var isActive = true
+        /// 끝 알림을 이미 보낸 주소. 같은 파일에서 ended/stopped 가 겹쳐 와도 한 번만 알린다.
+        fileprivate var endedURL: URL?
+        fileprivate var lastKnownDuration = 0.0
         fileprivate var lastReportedSecond = -10.0
         fileprivate var didReportPlaybackStart = false
         fileprivate var lastCommandedPlaying: Bool?
         fileprivate var lastSeekRequest: Double?
-        init(url: URL, headers: [String: String], onStatusChange: @escaping (String?, Bool) -> Void, onProgressChange: @escaping (Double, Double) -> Void) {
+        init(url: URL, headers: [String: String], onStatusChange: @escaping (String?, Bool) -> Void, onProgressChange: @escaping (Double, Double) -> Void, onEnded: @escaping () -> Void) {
             self.url = url
             self.headers = headers
             self.onStatusChange = onStatusChange
             self.onProgressChange = onProgressChange
+            self.onEnded = onEnded
         }
         func mediaPlayerStateChanged(_ notification: Notification!) {
+            guard isActive else { return }
             let currentState = player.state
             let message: String?
             switch currentState {
             case .opening: message = String(localized: "正在连接视频源…")
             case .buffering: message = String(localized: "正在缓冲视频…")
-            case .playing: message = nil
+            case .playing, .paused, .stopped: message = nil
             case .error: message = String(localized: "播放失败：VLC 无法读取该视频地址。")
             case .ended: message = nil
             default: message = String(localized: "正在加载视频源…")
             }
             let isError = currentState == .error
-            DispatchQueue.main.async { self.onStatusChange(message, isError) }
+            DispatchQueue.main.async {
+                guard self.isActive else { return }
+                self.onStatusChange(message, isError)
+            }
+            // 끝난 뒤 다시 재생하면 다음 끝도 알려야 하므로 표시를 지운다.
+            if currentState == .playing { endedURL = nil }
+            if currentState == .ended || (currentState == .stopped && isNearEnd) {
+                reportEndedOnce()
+            }
+        }
+        /// 끝에서 1.5초 안쪽이면 「끝까지 봤다」로 친다. 길이를 모르면 판단하지 않는다.
+        private var isNearEnd: Bool {
+            let length = Double(player.media?.length.intValue ?? 0) / 1000
+            let duration = length > 0 ? length : lastKnownDuration
+            guard duration > 0 else { return false }
+            let position = Double(player.time.intValue) / 1000
+            return position >= duration - 1.5
+        }
+        private func reportEndedOnce() {
+            guard endedURL != url else { return }
+            endedURL = url
+            DispatchQueue.main.async {
+                guard self.isActive else { return }
+                self.onEnded()
+            }
         }
         func mediaPlayerTimeChanged(_ notification: Notification!) {
+            guard isActive else { return }
             let position = Double(player.time.intValue) / 1000
             let duration = Double(player.media?.length.intValue ?? 0) / 1000
             guard position.isFinite, position > 0 else { return }
+            if duration.isFinite, duration > 0 { lastKnownDuration = duration }
 
             // VLC may keep reporting .buffering after a seek even though the
             // playback clock is advancing. Real time progress is authoritative:
@@ -92,12 +132,18 @@ struct VLCPlayerView: UIViewRepresentable {
                 didReportPlaybackStart = true
             }
             if position > lastReportedSecond {
-                DispatchQueue.main.async { self.onStatusChange(nil, false) }
+                DispatchQueue.main.async {
+                    guard self.isActive else { return }
+                    self.onStatusChange(nil, false)
+                }
             }
 
             guard position - lastReportedSecond >= 0.4 else { return }
             lastReportedSecond = position
-            DispatchQueue.main.async { self.onProgressChange(position, duration.isFinite ? duration : 0) }
+            DispatchQueue.main.async {
+                guard self.isActive else { return }
+                self.onProgressChange(position, duration.isFinite ? duration : 0)
+            }
         }
         func makeMedia(url: URL) -> VLCMedia {
             let media = VLCMedia(url: url)
