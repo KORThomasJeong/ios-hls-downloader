@@ -52,6 +52,9 @@ enum HLSRequestDefaults {
 
     static let segmentConcurrencyKey = "hlsSegmentConcurrency"
 
+    /// 다운로드가 끝난 TS 를 자동으로 MP4 로 바꿀지(기본 끔). 끄면 TS 그대로 두고 앱 안에서 VLC 로 재생한다.
+    static let autoRemuxToMP4Key = "autoRemuxToMP4"
+
     /// 조각을 동시에 몇 개씩 받을지(1~6, 기본 6).
     static var segmentConcurrency: Int {
         let stored = UserDefaults.standard.integer(forKey: segmentConcurrencyKey)
@@ -65,6 +68,46 @@ enum HLSRequestDefaults {
         var origin = scheme + "://" + host
         if let port = url.port { origin += ":" + String(port) }
         return origin
+    }
+}
+
+/// 앱 전체에서 MP4 변환(다운로드 후 자동 변환·파일 목록의 수동 변환)은 한 번에 하나만 돌린다.
+/// 변환은 TS 전체를 읽고 쓰며 메모리를 많이 쓰기 때문에, 여러 개가 겹치면 시스템이 앱을 강제로 종료한다.
+/// 번호표를 받은 순서대로 자리를 넘겨준다. 기다리는 쪽이 취소(일시정지 등)되면 번호표를 버리고 바로 빠진다.
+actor RemuxGate {
+    static let shared = RemuxGate()
+
+    private var busy = false
+    private var nextTicket = 0
+    /// 아직 자리를 못 얻고 기다리는 번호표(받은 순서).
+    private var waiting: [Int] = []
+
+    /// 지금 다른 변환이 돌고 있는지(기다림 안내 문구용).
+    var isBusy: Bool { busy || !waiting.isEmpty }
+
+    /// 자리를 얻을 때까지 기다린다. 얻었으면 반드시 `release()` 로 돌려줘야 한다.
+    /// 취소되면 CancellationError 를 던지고, 이때는 자리를 얻지 않은 것이므로 돌려줄 필요가 없다.
+    func acquire() async throws {
+        let ticket = nextTicket
+        nextTicket += 1
+        waiting.append(ticket)
+        while true {
+            if Task.isCancelled {
+                waiting.removeAll { $0 == ticket }
+                throw CancellationError()
+            }
+            if !busy, waiting.first == ticket {
+                waiting.removeFirst()
+                busy = true
+                return
+            }
+            // 기다리는 동안에는 액터를 놓아 준다(그래야 release 가 들어올 수 있다).
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+    }
+
+    func release() {
+        busy = false
     }
 }
 
@@ -120,6 +163,7 @@ final class HLSDownloadManager: ObservableObject {
         keyCache.removeAll()
         status = String(localized: "读取播放列表…")
         defer { isDownloading = false }
+        MemoryDiagnostics.log("HLS 다운로드 시작")
 
         // 실패·취소로 남은 작업 폴더 중 3일 넘게 손대지 않은 것을 지운다(이어받기용이라 즉시 지우지는 않는다).
         if Self.stalePurgeTask == nil {
@@ -278,9 +322,11 @@ final class HLSDownloadManager: ObservableObject {
                 if nextIndex < total {
                     let index = nextIndex
                     let segment = downloadSegments[index]
+                    // 처음 묶음 뒤에 들어가는 조각도 Referer 를 똑같이 붙인다.
+                    // (예전에는 여기서 빠져서, 동시 연결 수보다 뒤에 있는 조각이 Referer 없이 요청되어 거부당했다.)
                     group.addTask {
                         try await self.downloadSegmentToCache(
-                            segment, index: index, directory: taskDirectory, cookies: cookies
+                            segment, index: index, directory: taskDirectory, cookies: cookies, referer: referer
                         )
                     }
                     nextIndex += 1
@@ -289,6 +335,7 @@ final class HLSDownloadManager: ObservableObject {
         }
 
         status = String(localized: "后台按顺序组装视频…")
+        MemoryDiagnostics.log("HLS 조각 조립 시작(\(total)개)")
         var lastMap: HLSMap?
         var discontinuityOffsets: [UInt64] = []
         // 逐片把 PTS 拉直：源站剪掉内容/我们摘掉广告后，正文的时间戳会凭空跳一大段，
@@ -372,7 +419,15 @@ final class HLSDownloadManager: ObservableObject {
         }
 
         var finalURL = destination
-        if !hasMap {
+        // 기본은 받은 TS 를 그대로 최종 파일로 둔다(앱 안에서 VLC 로 바로 재생된다).
+        // 설정 › 다운로드 › "다운로드 후 자동 MP4 변환"을 켠 경우에만 MP4 로 바꾼다.
+        // fMP4(EXT-X-MAP) 스트림은 조립 결과가 이미 .mp4 라 변환하지 않는다.
+        let autoRemux = UserDefaults.standard.bool(forKey: HLSRequestDefaults.autoRemuxToMP4Key)
+        var remuxFailed = false
+        if !hasMap, !autoRemux {
+            await AppDiagnostics.shared.log("HLSRemux", "자동 MP4 변환 꺼짐: TS 그대로 저장 \(destination.lastPathComponent)")
+        }
+        if !hasMap, autoRemux {
             let hasDiscontinuity = mediaPlaylist.segments.contains(where: \.startsDiscontinuity)
             var breakText = ""
             if hasDiscontinuity {
@@ -394,6 +449,9 @@ final class HLSDownloadManager: ObservableObject {
                 // 取消（后台时间到期、用户暂停）不是“转换失败”，往上抛让队列按暂停处理，
                 // 否则用户看到的是一句假的“转换失败、已保留 TS”。
                 if error is CancellationError || Task.isCancelled { throw CancellationError() }
+                // 무손실 변환이 안 되면 재인코딩하지 않고 받은 TS 를 그대로 최종 파일로 둔다(다운로드는 성공 처리).
+                remuxFailed = true
+                finalURL = destination
                 let failureWarning = String(localized: "MP4 完整性验证/转换失败，已保留原始 TS 文件：\(Self.detail(of: error))")
                 if let audioWarning {
                     conversionWarning = audioWarning + "\n" + failureWarning
@@ -417,11 +475,12 @@ final class HLSDownloadManager: ObservableObject {
         }
         try? FileManager.default.removeItem(at: taskDirectory)
         let adSummary = stripMarkedAds && markedAdCount > 0 ? String(localized: "（已跳过 \(markedAdCount) 个广告分片）") : ""
+        // 별도 오디오 경고만 있는 경우를 "변환 실패"로 잘못 표시하지 않도록 실제 변환 실패 여부로 가른다.
         if finalURL.pathExtension.lowercased() == "mp4" {
             status = String(localized: "下载完成（MP4）\(adSummary)")
-        } else if conversionWarning?.contains("时间线断点") == true {
+        } else if remuxFailed, conversionWarning?.contains("时间线断点") == true {
             status = String(localized: "下载完成（TS，保留原始时间线）\(adSummary)")
-        } else if conversionWarning != nil {
+        } else if remuxFailed {
             status = String(localized: "下载完成（TS，MP4 转换失败）\(adSummary)")
         } else {
             status = String(localized: "下载完成（TS）\(adSummary)")
@@ -494,7 +553,7 @@ final class HLSDownloadManager: ObservableObject {
     }
 
     private func downloadSegmentToCache(
-        _ segment: HLSSegment, index: Int, directory: URL, cookies: [HTTPCookie], referer: URL? = nil
+        _ segment: HLSSegment, index: Int, directory: URL, cookies: [HTTPCookie], referer: URL?
     ) async throws -> (Int, Int) {
         let destination = cachedSegmentURL(index: index, directory: directory)
         let statusFile = cachedStatusURL(index: index, directory: directory)
@@ -535,7 +594,47 @@ final class HLSDownloadManager: ObservableObject {
         throw lastError
     }
 
+    /// TS → MP4 무손실 변환. 자동 변환과 수동 변환이 모두 여기로 들어온다.
+    /// 앱 전체에서 한 번에 하나만 돌도록 `RemuxGate` 자리를 얻은 뒤에 시작하고, 끝나면(실패·취소 포함) 돌려준다.
     private func remuxTransportStream(_ sourceURL: URL, discontinuityOffsets: [UInt64], expectedSeconds: Double?) async throws -> URL {
+        let statusBeforeWaiting = status
+        if await RemuxGate.shared.isBusy {
+            status = "다른 파일의 MP4 변환이 끝나기를 기다리는 중…"
+            await AppDiagnostics.shared.log("HLSRemux", "변환 대기(다른 변환 진행 중)：\(sourceURL.lastPathComponent)")
+        }
+        try await RemuxGate.shared.acquire()
+        do {
+            try await waitForMemoryHeadroom(sourceURL)
+            status = statusBeforeWaiting
+            MemoryDiagnostics.log("MP4 변환 시작 \(sourceURL.lastPathComponent)")
+            let result = try await performRemux(sourceURL, discontinuityOffsets: discontinuityOffsets, expectedSeconds: expectedSeconds)
+            MemoryDiagnostics.log("MP4 변환 끝(성공) \(result.lastPathComponent)")
+            await RemuxGate.shared.release()
+            return result
+        } catch {
+            MemoryDiagnostics.log("MP4 변환 끝(실패·취소) \(sourceURL.lastPathComponent)")
+            await RemuxGate.shared.release()
+            throw error
+        }
+    }
+
+    /// 메모리 경고 직후라면 바로 변환하지 않고 3초 간격으로 최대 60초까지 기다린다.
+    /// 그래도 여유가 없으면 그냥 진행한다(변환이 실패해도 원본 TS 는 남는다).
+    private func waitForMemoryHeadroom(_ sourceURL: URL) async throws {
+        guard MemoryDiagnostics.isUnderPressure else { return }
+        status = "메모리가 부족해 MP4 변환을 잠시 기다리는 중…"
+        await AppDiagnostics.shared.log("HLSRemux", "메모리 부족: 변환 대기 시작 \(sourceURL.lastPathComponent)")
+        for _ in 0..<20 {
+            try await Task.sleep(nanoseconds: 3_000_000_000)
+            if !MemoryDiagnostics.isUnderPressure {
+                await AppDiagnostics.shared.log("HLSRemux", "메모리 여유 회복: 변환 진행")
+                return
+            }
+        }
+        await AppDiagnostics.shared.log("HLSRemux", "메모리 부족이 60초 넘게 이어져 그대로 변환 진행")
+    }
+
+    private func performRemux(_ sourceURL: URL, discontinuityOffsets: [UInt64], expectedSeconds: Double?) async throws -> URL {
         var destination = sourceURL.deletingPathExtension().appendingPathExtension("mp4")
         if FileManager.default.fileExists(atPath: destination.path) {
             let stem = sourceURL.deletingPathExtension().lastPathComponent
@@ -578,25 +677,20 @@ final class HLSDownloadManager: ObservableObject {
             return destination
         } catch {
             if error is CancellationError || Task.isCancelled { throw CancellationError() }
+            // 무손실 변환(직통·VLC·구간별)이 모두 안 되면 재인코딩(H.264/AAC 트랜스코딩)은 하지 않는다.
+            // 재인코딩은 메모리를 많이 써서 앱이 강제 종료되는 원인이었다. 원본 TS 는 지우지 않고 그대로 둔다.
             let remuxError = error
             try? FileManager.default.removeItem(at: destination)
-            status = String(localized: "AVFoundation 无损封装失败，正在尝试 H.264/AAC MP4 转码…")
-            do {
-                let transcoded = try await transcodeTransportStream(sourceURL, destination: destination)
-                try await Self.validateRemuxedVideo(transcoded, sourceURL: sourceURL, expectedSeconds: expectedSeconds)
-                return transcoded
-            } catch {
-                let transcodeError = error
-                try? FileManager.default.removeItem(at: destination)
-                let summary = await Self.describeSource(sourceURL)
-                // 진단용으로 파일 앞부분(최대 2MB)을 읽는다. 메인 액터 밖에서 돌린다.
-                let audit = await Task.detached(priority: .utility) {
-                    Self.auditTransportStream(sourceURL)
-                }.value
-                throw NSError(domain: "HLSRemuxFallback", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: String(localized: "AVFoundation 无损 MP4 封装失败：\(Self.detail(of: remuxError))；AVFoundation 转码也失败：\(Self.detail(of: transcodeError))。源流：\(summary)。文件：\(audit)。原始 TS 已保留。")
-                ])
-            }
+            let summary = await Self.describeSource(sourceURL)
+            // 진단용으로 파일 앞부분(최대 2MB)을 읽는다. 메인 액터 밖에서 돌린다.
+            let audit = await Task.detached(priority: .utility) {
+                Self.auditTransportStream(sourceURL)
+            }.value
+            let message = "무손실 MP4 변환 실패: \(Self.detail(of: remuxError)). 원본 스트림: \(summary). 파일: \(audit). 원본 TS 는 그대로 남아 있고 앱에서 바로 재생됩니다."
+            await AppDiagnostics.shared.log("HLSRemux", message)
+            throw NSError(domain: "HLSRemuxLossless", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: message
+            ])
         }
     }
 
@@ -652,13 +746,15 @@ final class HLSDownloadManager: ObservableObject {
             }
         }
 
+        // 마지막으로 내보내기 세션의 Passthrough(무손실)만 시도한다.
+        // HighestQuality/MediumQuality 는 재인코딩이라 메모리를 많이 써서 뺐다.
         let compatible = AVAssetExportSession.exportPresets(compatibleWith: asset)
-        let presets = [AVAssetExportPresetPassthrough, AVAssetExportPresetHighestQuality, AVAssetExportPresetMediumQuality]
+        let presets = [AVAssetExportPresetPassthrough]
             .filter { compatible.contains($0) }
         guard !presets.isEmpty else {
             let detail = errors.isEmpty ? "" : errors.joined(separator: " | ") + String(localized: "；")
             throw NSError(domain: "HLSRemuxExporter", code: 4, userInfo: [
-                NSLocalizedDescriptionKey: detail + String(localized: "AVFoundation 未提供任何可用的 MP4 导出预设")
+                NSLocalizedDescriptionKey: detail + "AVFoundation Passthrough(무손실) MP4 내보내기를 쓸 수 없음"
             ])
         }
         for preset in presets {
@@ -1080,36 +1176,6 @@ final class HLSDownloadManager: ObservableObject {
         return String(scalars)
     }
 
-    private func transcodeTransportStream(_ sourceURL: URL, destination: URL) async throws -> URL {
-        let asset = AVURLAsset(url: sourceURL)
-        guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
-            throw HLSDownloadError.invalidResponse
-        }
-        try? FileManager.default.removeItem(at: destination)
-        exporter.outputURL = destination
-        exporter.outputFileType = .mp4
-        exporter.shouldOptimizeForNetworkUse = true
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            exporter.exportAsynchronously {
-                switch exporter.status {
-                case .completed:
-                    continuation.resume(returning: ())
-                case .failed, .cancelled:
-                    continuation.resume(throwing: exporter.error ?? NSError(
-                        domain: "HLSRemuxTranscode", code: 1,
-                        userInfo: [NSLocalizedDescriptionKey: String(localized: "MP4 转码失败")]
-                    ))
-                default:
-                    continuation.resume(throwing: NSError(
-                        domain: "HLSRemuxTranscode", code: 2,
-                        userInfo: [NSLocalizedDescriptionKey: String(localized: "MP4 转码未正常完成")]
-                    ))
-                }
-            }
-        }
-        return destination
-    }
-
     nonisolated private static func splitTransportStream(_ sourceURL: URL, boundaries: [UInt64], into directory: URL) throws -> [URL] {
         let size = (try FileManager.default.attributesOfItem(atPath: sourceURL.path)[.size] as? NSNumber)?.uint64Value ?? 0
         let validBoundaries = boundaries.filter { $0 > 0 && $0 < size }
@@ -1309,7 +1375,7 @@ final class HLSDownloadManager: ObservableObject {
         }.value
     }
 
-    private func fetchText(_ url: URL, cookies: [HTTPCookie], referer: URL? = nil) async throws -> (text: String, finalURL: URL) {
+    private func fetchText(_ url: URL, cookies: [HTTPCookie], referer: URL?) async throws -> (text: String, finalURL: URL) {
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
         applyRequestHeaders(cookies: cookies, referer: referer, for: url, to: &request)
@@ -1320,7 +1386,7 @@ final class HLSDownloadManager: ObservableObject {
         return (text, http.url ?? url)
     }
 
-    private func fetchKey(_ key: HLSKey, cookies: [HTTPCookie], referer: URL? = nil) async throws -> Data {
+    private func fetchKey(_ key: HLSKey, cookies: [HTTPCookie], referer: URL?) async throws -> Data {
         guard let url = key.url else { throw HLSDownloadError.unsupportedEncryption }
         if let cached = keyCache[url] { return cached }
         var request = URLRequest(url: url)
@@ -1334,7 +1400,7 @@ final class HLSDownloadManager: ObservableObject {
         return data
     }
 
-    private func fetchTemporaryFile(_ url: URL, range: HLSByteRange?, cookies: [HTTPCookie], referer: URL? = nil) async throws -> (fileURL: URL, statusCode: Int) {
+    private func fetchTemporaryFile(_ url: URL, range: HLSByteRange?, cookies: [HTTPCookie], referer: URL?) async throws -> (fileURL: URL, statusCode: Int) {
         var request = URLRequest(url: url)
         request.timeoutInterval = 120
         applyRequestHeaders(cookies: cookies, referer: referer, for: url, to: &request)
