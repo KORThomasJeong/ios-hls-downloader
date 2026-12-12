@@ -986,8 +986,7 @@ struct BrowserScreen: View {
                 // 切后台时快照可能拿到空图，别把上一张好的覆盖掉。
                 guard let image, image.size.width > 1, image.size.height > 1 else { return }
                 DispatchQueue.main.async {
-                    tabPreviews[tab.id] = image
-                    TabPreviewStore.save(image, for: tab.id)
+                    tabPreviews[tab.id] = TabPreviewStore.save(image, for: tab.id)
                 }
             }
         }

@@ -1,3 +1,4 @@
+import ImageIO
 import UIKit
 
 /// 标签缩略图落盘。
@@ -10,16 +11,48 @@ enum TabPreviewStore {
             .appendingPathComponent("TabPreviews", isDirectory: true)
     }
 
-    static func save(_ image: UIImage, for id: UUID) {
+    /// 标签卡上只显示 112pt 高的小图，整屏快照（3 倍图约 12MB/张）留在内存里太浪费。
+    /// 存盘和放进内存的都是长边 600 像素以内的缩小版。
+    private static let maxPixelSize: CGFloat = 600
+
+    /// 缩小后存盘，并把缩小版交回去，调用方拿它放进内存。
+    @discardableResult
+    static func save(_ image: UIImage, for id: UUID) -> UIImage {
+        let small = downscaled(image)
         let folder = folderURL
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        guard let data = image.jpegData(compressionQuality: 0.72) else { return }
+        guard let data = small.jpegData(compressionQuality: 0.72) else { return small }
         try? data.write(to: fileURL(for: id), options: .atomic)
+        return small
     }
 
     static func load(for id: UUID) -> UIImage? {
-        guard let data = try? Data(contentsOf: fileURL(for: id)) else { return nil }
-        return UIImage(data: data)
+        // 以前存的是整屏原图，读的时候也按缩小尺寸解码，不把大图整张解进内存。
+        let url = fileURL(for: id)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+
+    /// 长边超过 maxPixelSize 的图按比例缩小（scale 1）。已经够小就原样返回。
+    static func downscaled(_ image: UIImage) -> UIImage {
+        let pixelWidth = image.size.width * image.scale
+        let pixelHeight = image.size.height * image.scale
+        let longest = max(pixelWidth, pixelHeight)
+        guard longest > maxPixelSize, pixelWidth > 0, pixelHeight > 0 else { return image }
+        let ratio = maxPixelSize / longest
+        let target = CGSize(width: (pixelWidth * ratio).rounded(), height: (pixelHeight * ratio).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
     }
 
     static func loadAll(for ids: [UUID]) -> [UUID: UIImage] {
