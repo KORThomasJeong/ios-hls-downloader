@@ -10,7 +10,7 @@ struct ContentView: View {
     @StateObject private var localFiles = LocalFilesStore()
     @StateObject private var tabManager = BrowserTabManager()
     @StateObject private var downloadQueue = DownloadQueueManager()
-    @StateObject private var alistUploader = AListUploadManager()
+    @StateObject private var nasUploader = NASUploadManager()
     @StateObject private var appUpdateService = AppUpdateService()
     @AppStorage(AppearanceMode.storageKey) private var appearanceMode = AppearanceMode.system.rawValue
     @AppStorage("adBlockBuiltinEnabled") private var adBlockBuiltinEnabled = true
@@ -48,7 +48,7 @@ struct ContentView: View {
         .environmentObject(localFiles)
         .environmentObject(tabManager)
         .environmentObject(downloadQueue)
-        .environmentObject(alistUploader)
+        .environmentObject(nasUploader)
         .preferredColorScheme(currentAppearance.colorScheme)
         .overlay(alignment: .bottom) {
             if let toast = router.toast {
@@ -81,6 +81,8 @@ struct ContentView: View {
             // 파일 목록은 다운로드 기록과 맞춰 정리해야 해서 같은 기록 저장소를 붙인다.
             localFiles.attach(library: library)
             localFiles.refresh()
+            // NAS 업로드: '업로드됨' 표시·업로드 후 삭제는 파일 목록으로, 결과 안내는 토스트로 보낸다.
+            nasUploader.attach(localFiles: localFiles, router: router)
             checkAdRulesAutoUpdate()
             configureAdRules()
             AppearanceMode.applyToAllWindows()
@@ -107,6 +109,7 @@ struct ContentView: View {
             AppDiagnostics.shared.log("APP", "scenePhase=\(String(describing: phase))")
             if phase == .active {
                 downloadQueue.applicationDidBecomeActive()
+                nasUploader.applicationDidBecomeActive()
             }
         }
     }

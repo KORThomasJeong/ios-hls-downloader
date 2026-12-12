@@ -17,7 +17,7 @@ final class AppUpdateService: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var status = String(localized: "点击按钮检查最新版本")
 
-    /// 内置的 AList 分享地址；分享一旦重建 ID 就变，所以在「检查更新」页留了覆盖入口，
+    /// 内置的更新清单地址；分享一旦重建地址就变，所以在「检查更新」页留了覆盖入口，
     /// 不必为了换个地址重新打包。
     /// 개인 빌드: 원작자 서버 기본 주소를 비웠다(원본은 원작자 서버의 공유 주소).
     private static let defaultManifestURL = ""

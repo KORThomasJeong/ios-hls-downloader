@@ -37,7 +37,7 @@ struct FileShareSheet: UIViewControllerRepresentable {
 
 // MARK: - 已下载文件行
 
-/// 「已下载」里的一行：类型图标（视频是缩略图）+ 两行标题 + 行尾上传。
+/// 「已下载」里的一行：类型图标（视频是缩略图）+ 两行标题 + 行尾 NAS 업로드 버튼.
 /// 重名序号「(1)」单独渲染成徽标，标题截断也丢不掉它。
 struct DownloadedFileRow: View {
     let url: URL
@@ -46,6 +46,8 @@ struct DownloadedFileRow: View {
     let isUploaded: Bool
     let isUploading: Bool
     let uploadProgress: Double
+    /// NAS 업로드 대기열에서 차례를 기다리는 중.
+    let isUploadQueued: Bool
     let isPackaging: Bool
     let onOpen: () -> Void
     let onUpload: () -> Void
@@ -91,13 +93,13 @@ struct DownloadedFileRow: View {
             Button(action: onUpload) {
                 Image(systemName: uploadSymbol)
                     .font(.system(size: 18))
-                    .foregroundStyle(isUploaded && !isUploading ? Color.green : Color.accentColor)
+                    .foregroundStyle(isUploadQueued ? Color.secondary : (isUploaded && !isUploading ? Color.green : Color.accentColor))
                     .frame(width: 38, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isUploading)
-            .accessibilityLabel(isUploaded ? String(localized: "重新上传到 AList") : String(localized: "上传到 AList"))
+            .disabled(isUploading || isUploadQueued)
+            .accessibilityLabel(uploadAccessibilityLabel)
         }
         .padding(.vertical, 9)
         .padding(.horizontal, 12)
@@ -105,7 +107,14 @@ struct DownloadedFileRow: View {
 
     private var uploadSymbol: String {
         if isUploading { return "icloud.and.arrow.up.fill" }
+        if isUploadQueued { return "clock" }
         return isUploaded ? "checkmark.icloud.fill" : "icloud.and.arrow.up"
+    }
+
+    private var uploadAccessibilityLabel: String {
+        if isUploading { return "NAS에 올리는 중" }
+        if isUploadQueued { return "NAS 업로드 대기 중" }
+        return isUploaded ? "NAS에 다시 올리기" : "NAS에 올리기"
     }
 
     private var leading: some View {
@@ -121,7 +130,7 @@ struct DownloadedFileRow: View {
             .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
 
             if isUploaded {
-                Text("AList")
+                Text("업로드됨")
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 4)
