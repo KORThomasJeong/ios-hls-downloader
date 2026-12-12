@@ -2298,7 +2298,7 @@ struct BrowserView: UIViewRepresentable {
                 decisionHandler(.cancel, preferences)
                 return
             }
-            // 有些站点（尤其 AList 的下载按钮）会给 Android 用的 intent: 链接，
+            // 有些站点（尤其网盘类的下载按钮）会给 Android 用的 intent: 链接，
             // WebKit 直接报 -1002 不支持的URL，整页还会被错误卡片盖住。
             // 这里把里面真正的 http(s) 地址拆出来直接打开，其它非网页协议静默忽略。
             if let scheme = url.scheme?.lowercased(), scheme == "intent" {

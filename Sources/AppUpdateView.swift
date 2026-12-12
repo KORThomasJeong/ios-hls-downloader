@@ -75,7 +75,7 @@ struct AppUpdateView: View {
             } header: {
                 Text("更新源")
             } footer: {
-                Text("AList 分享重建后 ID 会变，在这里填新地址即可，不用重新打包。")
+                Text("업데이트 주소가 바뀌면 여기에 새 주소를 넣으세요. 다시 빌드할 필요가 없습니다.")
             }
             }
         }

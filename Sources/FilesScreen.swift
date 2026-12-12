@@ -46,11 +46,7 @@ struct LocalPlayback: Identifiable {
 /// 파일 탭: 받은 파일 목록. 오른쪽 위 톱니바퀴에서 설정을 연다.
 struct FilesScreen: View {
     @EnvironmentObject private var localFiles: LocalFilesStore
-    @EnvironmentObject private var alistUploader: AListUploadManager
-    @AppStorage(AListConnection.baseURLKey) private var alistBaseURL = ""
-    @AppStorage(AListConnection.usernameKey) private var alistUsername = ""
-    @AppStorage(AListConnection.targetDirectoryKey) private var alistTargetDirectory = "/"
-    @AppStorage(AListConnection.chooseDirectoryKey) private var alistChooseDirectoryOnUpload = false
+    @EnvironmentObject private var nasUploader: NASUploadManager
 
     @State private var selectedFileCategory: DownloadFileCategory = .all
     @State private var fileSortOrder: FileSortOrder = .time
@@ -62,7 +58,6 @@ struct FilesScreen: View {
     @State private var showingRename = false
     @State private var sharingFile: ShareRequest?
     @State private var playback: LocalPlayback?
-    @State private var pendingAListUploadURL: URL?
     @State private var errorMessage: String?
     @State private var showingSettings = false
 
@@ -144,22 +139,6 @@ struct FilesScreen: View {
             .sheet(item: $sharingFile) { request in
                 FileShareSheet(url: request.url)
             }
-            .sheet(isPresented: Binding(
-                get: { pendingAListUploadURL != nil },
-                set: { if !$0 { pendingAListUploadURL = nil } }
-            )) {
-                AListDirectoryPicker(
-                    uploader: alistUploader,
-                    initialPath: alistTargetDirectory.isEmpty ? "/" : alistTargetDirectory,
-                    onSelect: { path in
-                        alistTargetDirectory = path.isEmpty ? "/" : path
-                        let fileURL = pendingAListUploadURL
-                        pendingAListUploadURL = nil
-                        if let fileURL { performAListUpload(fileURL, targetDirectory: alistTargetDirectory) }
-                    },
-                    onCancel: { pendingAListUploadURL = nil }
-                )
-            }
             .confirmationDialog(
                 "已生成 MP4",
                 isPresented: $showingDeleteSourcePrompt,
@@ -198,6 +177,11 @@ struct FilesScreen: View {
                 HLSPlayerScreen(url: item.url, playlist: item.playlist, onClose: { playback = nil })
                     .background(.black)
             }
+            // NAS 업로드 뒤 '업로드 후 폰에서 삭제'로 지워지는 파일을 가리키던 화면 상태를 먼저 비운다.
+            .onReceive(NotificationCenter.default.publisher(for: .nasUploadWillRemoveLocalFile)) { note in
+                guard let url = note.object as? URL else { return }
+                clearScreenState(for: [url])
+            }
         }
     }
 
@@ -209,13 +193,14 @@ struct FilesScreen: View {
             sizeText: fileSize(url),
             dateText: Self.fileTimeFormatter.string(from: fileDate(url)),
             isUploaded: localFiles.isUploaded(url),
-            isUploading: alistUploader.currentFilePath == url.path,
-            uploadProgress: alistUploader.progress,
+            isUploading: nasUploader.isUploading(url),
+            uploadProgress: nasUploader.progress,
+            isUploadQueued: nasUploader.isQueued(url),
             isPackaging: packagingFiles.contains(url.path),
             onOpen: {
                 if DownloadFileCategory.classify(url) == .video { openLocalVideo(url) }
             },
-            onUpload: { uploadToAList(url) }
+            onUpload: { uploadToNAS(url) }
         )
         .background(
             Color(uiColor: .secondarySystemGroupedBackground),
@@ -235,7 +220,7 @@ struct FilesScreen: View {
 
     // MARK: - 밀어서 나오는 동작 (삭제 / MP4 변환 / 이름 바꾸기 / 공유 / 업로드)
 
-    /// 파일 한 줄을 왼쪽으로 밀었을 때 나오는 버튼들. 업로드 버튼은 NAS 업로드로 바뀔 자리다.
+    /// 파일 한 줄을 왼쪽으로 밀었을 때 나오는 버튼들.
     @ViewBuilder
     private func fileSwipeActions(for url: URL) -> some View {
         Button(role: .destructive) { deleteFiles([url]) } label: {
@@ -255,9 +240,9 @@ struct FilesScreen: View {
             Label("分享", systemImage: "square.and.arrow.up")
         }
         .tint(.blue)
-        // AList 업로드(나중에 NAS 업로드로 바뀐다)
-        Button { uploadToAList(url) } label: {
-            Label("上传到 AList", systemImage: "icloud.and.arrow.up")
+        // NAS 업로드: 이미 올린 파일은 '다시 올리기'로 보인다.
+        Button { uploadToNAS(url) } label: {
+            Label(nasUploadActionTitle(for: url), systemImage: "externaldrive.badge.plus")
         }
         .tint(.green)
     }
@@ -277,18 +262,23 @@ struct FilesScreen: View {
     /// 지우기는 한 번에: 파일을 지우고 목록·기록·업로드 표시를 한 번씩만 갱신한다.
     /// 지운 파일을 가리키던 화면 상태(공유·이름 바꾸기·업로드 대기 등)도 함께 비운다.
     private func deleteFiles(_ urls: [URL]) {
-        let removed = Set(urls)
-        if let target = renameTarget, removed.contains(target) {
+        clearScreenState(for: urls)
+        nasUploader.forget(urls)
+        withAnimation {
+            localFiles.delete(urls)
+        }
+    }
+
+    /// 곧 사라질 파일을 가리키던 화면 상태(이름 바꾸기·공유·TS 삭제 확인)를 비운다.
+    private func clearScreenState(for urls: [URL]) {
+        let removed = Set(urls.map(\.lastPathComponent))
+        if let target = renameTarget, removed.contains(target.lastPathComponent) {
             renameTarget = nil
             showingRename = false
         }
-        if let request = sharingFile, removed.contains(request.url) { sharingFile = nil }
-        if let pending = pendingAListUploadURL, removed.contains(pending) { pendingAListUploadURL = nil }
-        if let pending = pendingDeleteSourceURL, removed.contains(pending), !showingDeleteSourcePrompt {
+        if let request = sharingFile, removed.contains(request.url.lastPathComponent) { sharingFile = nil }
+        if let pending = pendingDeleteSourceURL, removed.contains(pending.lastPathComponent), !showingDeleteSourcePrompt {
             pendingDeleteSourceURL = nil
-        }
-        withAnimation {
-            localFiles.delete(urls)
         }
     }
 
@@ -326,40 +316,22 @@ struct FilesScreen: View {
         renameTarget = nil
     }
 
-    // MARK: - AList 업로드 (NAS 업로드로 바뀔 자리)
+    // MARK: - NAS 업로드
 
-    private func uploadToAList(_ fileURL: URL) {
-        let password = AListConnection.storedPassword
-        guard !alistBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !alistUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !password.isEmpty else {
-            errorMessage = String(localized: "请先到设置 → AList 连接，填写服务器地址、账号和密码并测试连接。")
-            return
-        }
-        if alistChooseDirectoryOnUpload {
-            pendingAListUploadURL = fileURL
-        } else {
-            performAListUpload(fileURL, targetDirectory: alistTargetDirectory)
-        }
+    private func nasUploadActionTitle(for url: URL) -> String {
+        localFiles.isUploaded(url) ? "NAS에 다시 올리기" : "NAS에 올리기"
     }
 
-    private func performAListUpload(_ fileURL: URL, targetDirectory: String) {
-        let password = AListConnection.storedPassword
-        Task {
-            do {
-                try await alistUploader.upload(
-                    fileURL: fileURL,
-                    serverAddress: alistBaseURL,
-                    username: alistUsername,
-                    password: password,
-                    otpCode: AListConnection.otpCode,
-                    targetDirectory: targetDirectory
-                )
-                localFiles.markUploaded(fileURL)
-            } catch {
-                errorMessage = String(localized: "AList 上传失败：\(error.localizedDescription)")
-            }
+    /// 밀어서 'NAS에 올리기' 또는 행 끝 업로드 버튼. 한 번에 한 파일씩 올리고, 나머지는 차례를 기다린다.
+    private func uploadToNAS(_ fileURL: URL) {
+        let configuration = NASConfiguration.saved()
+        do {
+            try configuration.validate()
+        } catch {
+            errorMessage = "먼저 설정 › NAS 업로드 › NAS 연결에서 서버 정보를 입력하고 연결 테스트를 해 주세요.\n(\(error.localizedDescription))"
+            return
         }
+        nasUploader.enqueue(fileURL)
     }
 
     // MARK: - 分类、排序、分组
